@@ -25,7 +25,7 @@
     
 
     <a href="#drafts" data-go="drafts">Drafts <span class="count"></span></a>
-    <a href="#approved-announcements" data-go="approved-announcements">Approved Announcements <span class="count" id="approvedAnnouncementNavCount"></span></a>
+    <a href="#approved-announcements" data-go="approved-announcements" class="nav-with-icon"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z"/><path d="M14 3.75v4h4M9 14l2 2 4-4"/></svg><span>Approvals &amp; Revise</span><span class="count" id="approvedAnnouncementNavCount"></span></a>
     <a href="#published" data-go="published">History</a>
     <a href="#requests" data-go="requests">Request <span class="count" id="requestNavCount"></span></a>
     <a href="#trash" data-go="trash">Trash Bin</a>
@@ -93,16 +93,26 @@
     <div class="scroll"><table><thead><tr><th>Title</th><th>Status</th><th>Audience</th><th>Last edited</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="view panel" id="v-approved-announcements" hidden data-title="Approved Announcements" data-sub="Principal-approved announcements ready for OSA Admin review and publishing.">
+  <section class="view panel" id="v-approved-announcements" hidden data-title="Approvals & Revise" data-sub="Review Principal decisions, revise returned announcements, and publish approved versions.">
     <div class="sec-head">
-      <div><h2>Approved Announcements</h2><p class="hint">Review the approved version, then publish it when ready. Changes require Principal review again.</p></div>
+      <div><h2>Approvals &amp; Revise</h2><p class="hint">Review Principal decisions, revise returned announcements, and publish approved versions.</p></div>
       <button class="btn ghost sm" id="refreshApprovedAnnouncements" type="button">Refresh</button>
     </div>
     <p class="form-message" id="approvedAnnouncementsStatus" role="status" aria-live="polite" hidden></p>
-    <div class="scroll"><table>
-      <thead><tr><th>Title</th><th>Approval status</th><th>Publish date</th><th>Audience</th><th>Actions</th></tr></thead>
-      <tbody><tr><td colspan="5" class="empty"><b>Loading approved announcements</b>Checking Principal-approved announcement records.</td></tr></tbody>
-    </table></div>
+    <section class="approval-list-section" aria-labelledby="approvedListHeading">
+      <div class="sec-head"><div><h3 id="approvedListHeading">Approved — Ready to Publish</h3><p class="hint">Principal-approved versions are ready for OSA Admin review and explicit publishing.</p></div></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Title</th><th>Approval status</th><th>Publish date</th><th>Audience</th><th>Actions</th></tr></thead>
+        <tbody id="approvedAnnouncementRows"><tr><td colspan="5" class="empty"><b>Loading approved announcements</b>Checking Principal-approved announcement records.</td></tr></tbody>
+      </table></div>
+    </section>
+    <section class="approval-list-section" aria-labelledby="revisionListHeading">
+      <div class="sec-head"><div><h3 id="revisionListHeading">Changes Requested — Revise and Resubmit</h3><p class="hint">Principal remarks remain with the original announcement. Resubmitting sends it back for review; it does not send emails.</p></div></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Title</th><th>Status</th><th>Principal remarks</th><th>Publish date</th><th>Actions</th></tr></thead>
+        <tbody id="revisionAnnouncementRows"><tr><td colspan="5" class="empty"><b>Loading returned announcements</b>Checking announcements returned for revision.</td></tr></tbody>
+      </table></div>
+    </section>
   </section>
 
   <section class="view panel" id="v-published" hidden data-title="Announcement history" data-sub="Publishing status and per-recipient delivery results.">
@@ -537,17 +547,25 @@
     var dashboardBody = $('#v-dashboard table tbody');
     var draftBody = $('#v-drafts table tbody');
     var historyBody = $('#v-published table tbody');
-    var approvedBody = $('#v-approved-announcements table tbody');
-    [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) { tbody.replaceChildren(); });
+    var approvedBody = $('#approvedAnnouncementRows');
+    var revisionBody = $('#revisionAnnouncementRows');
+    [dashboardBody, draftBody, historyBody, approvedBody, revisionBody].forEach(function (tbody) { tbody.replaceChildren(); });
     if (!announcements.length) {
       emptyTableRow(dashboardBody, 8, 'No announcements yet', 'Create one to notify eligible students.');
       emptyTableRow(historyBody, 8, 'No announcement history', 'Published announcements and delivery results will appear here.');
     }
     if (!drafts.length) emptyTableRow(draftBody, 5, 'No drafts', 'Saved drafts will appear here.');
     var approvedAnnouncements = announcements.filter(isAwaitingPublication);
-    $('#approvedAnnouncementNavCount').textContent = approvedAnnouncements.length ? String(approvedAnnouncements.length) : '';
+    var revisionAnnouncements = announcements.filter(function (item) {
+      return item.status === 'draft' && item.review_status === 'changes_requested';
+    });
+    var actionableApprovals = approvedAnnouncements.length + revisionAnnouncements.length;
+    $('#approvedAnnouncementNavCount').textContent = actionableApprovals ? String(actionableApprovals) : '';
     if (!approvedAnnouncements.length) {
       emptyTableRow(approvedBody, 5, 'No approved announcements', 'Principal-approved announcements awaiting publication will appear here.');
+    }
+    if (!revisionAnnouncements.length) {
+      emptyTableRow(revisionBody, 5, 'No announcements returned for revision', 'Announcements needing updates from the OSA Admin will appear here.');
     }
 
     announcements.forEach(function (item) {
@@ -603,6 +621,24 @@
         }
         addActionMenu(approvedActions, approvedMenu, item.id);
         approvedBody.appendChild(approvedRow);
+      }
+
+      if (item.status === 'draft' && item.review_status === 'changes_requested') {
+        var revisionRow = document.createElement('tr');
+        addCell(revisionRow, item.title);
+        var revisionStatusCell = addCell(revisionRow, '');
+        var revisionBadge = document.createElement('span');
+        revisionBadge.className = 'announcement-status-badge is-changes-requested';
+        revisionBadge.textContent = 'Changes Requested';
+        revisionStatusCell.appendChild(revisionBadge);
+        addCell(revisionRow, item.review_note || 'No Principal remarks were provided.');
+        addCell(revisionRow, item.publish_date || '—');
+        var revisionActions = addCell(revisionRow, '');
+        addActionMenu(revisionActions, [
+          {label:'Edit and resubmit for review', action:'edit'},
+          {label:'Move announcement to Trash', action:'trash_announcement'}
+        ], item.id);
+        revisionBody.appendChild(revisionRow);
       }
 
       if (isDraftAnnouncement(item)) {
@@ -683,11 +719,12 @@
     var dashboardBody = $('#v-dashboard table tbody');
     var draftBody = $('#v-drafts table tbody');
     var historyBody = $('#v-published table tbody');
-    var approvedBody = $('#v-approved-announcements table tbody');
-    [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) {
+    var approvedBody = $('#approvedAnnouncementRows');
+    var revisionBody = $('#revisionAnnouncementRows');
+    [dashboardBody, draftBody, historyBody, approvedBody, revisionBody].forEach(function (tbody) {
       var row = document.createElement('tr');
       var cell = document.createElement('td');
-      cell.colSpan = tbody === draftBody ? 5 : (tbody === approvedBody ? 5 : 8);
+      cell.colSpan = tbody === draftBody || tbody === approvedBody || tbody === revisionBody ? 5 : 8;
       cell.className = 'empty loading-message';
       cell.textContent = 'Loading announcements...';
       row.appendChild(cell);
@@ -707,10 +744,10 @@
       approvedStatus.textContent = error.message;
       approvedStatus.classList.add('is-error');
       approvedStatus.hidden = false;
-      [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) {
+      [dashboardBody, draftBody, historyBody, approvedBody, revisionBody].forEach(function (tbody) {
         var row = document.createElement('tr');
         var cell = document.createElement('td');
-        cell.colSpan = tbody === draftBody ? 5 : (tbody === approvedBody ? 5 : 8);
+        cell.colSpan = tbody === draftBody || tbody === approvedBody || tbody === revisionBody ? 5 : 8;
         cell.className = 'empty';
         cell.setAttribute('role', 'alert');
         cell.textContent = 'Announcements could not be loaded: ' + error.message;
