@@ -57,6 +57,7 @@ body.login-page {
 .status-badge { display:inline-flex; align-items:center; width:max-content; max-width:100%; padding:5px 10px; border-radius:999px; background:#fff4d8; color:#805b09; font-size:12px; font-weight:750; }
 .status-badge.for_principal_approval { background:#e9f2ff; color:#245b9b; }
 .status-badge.approved { background:#e7f7ed; color:#17653c; }
+.status-badge.changes_requested { background:#fff4d8; color:#805b09; }
 .status-badge.denied { background:#fff0ee; color:#a4352e; }
 .role-badge { display:inline-flex; padding:4px 8px; border-radius:999px; background:#eef4ef; color:#3e5648; font-size:11px; font-weight:700; }
 .request-detail-dialog { border:0; padding:0; border-radius:18px; width:min(640px,calc(100% - 24px)); max-height:calc(100vh - 24px); color:var(--ink); box-shadow:0 30px 80px -24px rgba(6,78,59,.4); margin:auto; }

@@ -226,6 +226,7 @@
       <button class="btn green" type="submit" value="submit" id="go" aria-disabled="true">Publish Now</button>
     </div>
   </form>
+  <div class="toast" id="announcementModalToast" role="alert" aria-live="assertive" hidden></div>
 </dialog>
 <div class="sending-overlay" id="sendingOverlay" role="dialog" aria-modal="true" aria-labelledby="sendingTitle" aria-describedby="sendingMessage" hidden>
   <div class="sending-modal">
@@ -241,6 +242,15 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return [].slice.call((r || document).querySelectorAll(s)); };
   var views = $$('.view'), links = $$('[data-go]'), body = document.body, burger = $('.burger');
+  var activeFetches = 0;
+  function beginFetch() {
+    activeFetches++;
+    body.classList.add('is-fetching');
+  }
+  function endFetch() {
+    activeFetches = Math.max(0, activeFetches - 1);
+    if (activeFetches === 0) body.classList.remove('is-fetching');
+  }
 
   /* hamburger drawer */
   function setNav(open) { body.classList.toggle('nav-open', open); burger.setAttribute('aria-expanded', open); }
@@ -593,6 +603,24 @@
   async function refreshAnnouncements() {
     var status = $('#dashboardStatus');
     var approvedStatus = $('#approvedAnnouncementsStatus');
+    status.hidden = true;
+    approvedStatus.hidden = true;
+    status.classList.remove('is-error');
+    approvedStatus.classList.remove('is-error');
+    var dashboardBody = $('#v-dashboard table tbody');
+    var draftBody = $('#v-drafts table tbody');
+    var historyBody = $('#v-published table tbody');
+    var approvedBody = $('#v-approved-announcements table tbody');
+    [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) {
+      var row = document.createElement('tr');
+      var cell = document.createElement('td');
+      cell.colSpan = tbody === draftBody ? 4 : (tbody === approvedBody ? 5 : 8);
+      cell.className = 'empty loading-message';
+      cell.textContent = 'Loading announcements...';
+      row.appendChild(cell);
+      tbody.replaceChildren(row);
+    });
+    beginFetch();
     try {
       var result = await requestJson('../php-connections/announcement-management.php?action=list');
       announcements = result.announcements;
@@ -601,15 +629,31 @@
       approvedStatus.hidden = true;
     } catch (error) {
       status.textContent = error.message;
+      status.classList.add('is-error');
       status.hidden = false;
       approvedStatus.textContent = error.message;
+      approvedStatus.classList.add('is-error');
       approvedStatus.hidden = false;
+      [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) {
+        var row = document.createElement('tr');
+        var cell = document.createElement('td');
+        cell.colSpan = tbody === draftBody ? 4 : (tbody === approvedBody ? 5 : 8);
+        cell.className = 'empty';
+        cell.setAttribute('role', 'alert');
+        cell.textContent = 'Announcements could not be loaded: ' + error.message;
+        row.appendChild(cell);
+        tbody.replaceChildren(row);
+      });
+    } finally {
+      endFetch();
     }
   }
 
   async function showAnnouncementDetails(id) {
     var panel = $('#deliveryDetails');
-    panel.textContent = 'Loading delivery details...';
+    panel.innerHTML = '<span class="loading-message">Loading delivery details...</span>';
+    panel.setAttribute('aria-busy', 'true');
+    beginFetch();
     try {
       var result = await requestJson('../php-connections/announcement-management.php?action=details&id=' + encodeURIComponent(id));
       var announcement = result.announcement;
@@ -634,51 +678,63 @@
       });
       panel.appendChild(list);
     } catch (error) {
-      panel.textContent = error.message;
+      panel.textContent = 'Delivery details could not be loaded: ' + error.message;
+    } finally {
+      panel.setAttribute('aria-busy', 'false');
+      endFetch();
     }
   }
 
   async function openDraft(id) {
-    var result = await requestJson('../php-connections/announcement-management.php?action=details&id=' + encodeURIComponent(id));
-    if (result.announcement.status !== 'draft') throw new Error('Only saved drafts can be edited.');
-    var announcement = result.announcement;
-    announcementForm.reset();
-    $('#announcementId').value = announcement.id;
-    $('#publishRequestId').value = newPublishRequestId();
-    $('#a-title').value = announcement.title;
-    $('#a-body').value = announcement.details;
-    publishDate.value = announcement.publish_date || today;
-    updatePublishDateStatus();
-    $('#ct').textContent = 'Edit announcement';
-    $('#announcementStatus').hidden = true;
-    $('#announcementStatus').textContent = '';
-    await window.announcementAudience.restore(announcement.audience_json);
-    var reviewResult = await requestJson('../php-connections/announcement-management.php?action=review_status&id=' + encodeURIComponent(id));
-    var latestReview = reviewResult.reviews[0] || null;
-    principalReviewRequired = Boolean(latestReview && latestReview.status !== 'approved');
-    $('#publicationMode').value = latestReview && latestReview.status === 'approved' ? 'approved_review' : 'direct';
-    if (latestReview) {
-      var reviewLabels = {
-        pending:'Pending Principal Review',
-        approved:'Approved – Ready to Publish',
-        changes_requested:'Changes Requested'
-      };
-      $('#announcementStatus').textContent = reviewLabels[latestReview.status] +
-        (latestReview.review_note ? ' — Principal Review Notes: ' + latestReview.review_note : '');
-      $('#announcementStatus').hidden = false;
+    var status = $('#dashboardStatus');
+    status.textContent = 'Loading announcement details...';
+    status.hidden = false;
+    beginFetch();
+    try {
+      var result = await requestJson('../php-connections/announcement-management.php?action=details&id=' + encodeURIComponent(id));
+      if (result.announcement.status !== 'draft') throw new Error('Only saved drafts can be edited.');
+      var announcement = result.announcement;
+      announcementForm.reset();
+      $('#announcementId').value = announcement.id;
+      $('#publishRequestId').value = newPublishRequestId();
+      $('#a-title').value = announcement.title;
+      $('#a-body').value = announcement.details;
+      publishDate.value = announcement.publish_date || today;
+      updatePublishDateStatus();
+      $('#ct').textContent = 'Edit announcement';
+      $('#announcementStatus').hidden = true;
+      $('#announcementStatus').textContent = '';
+      await window.announcementAudience.restore(announcement.audience_json);
+      var reviewResult = await requestJson('../php-connections/announcement-management.php?action=review_status&id=' + encodeURIComponent(id));
+      var latestReview = reviewResult.reviews[0] || null;
+      principalReviewRequired = Boolean(latestReview && latestReview.status !== 'approved');
+      $('#publicationMode').value = latestReview && latestReview.status === 'approved' ? 'approved_review' : 'direct';
+      if (latestReview) {
+        var reviewLabels = {
+          pending:'Pending Principal Review',
+          approved:'Approved – Ready to Publish',
+          changes_requested:'Changes Requested'
+        };
+        $('#announcementStatus').textContent = reviewLabels[latestReview.status] +
+          (latestReview.review_note ? ' — Principal Review Notes: ' + latestReview.review_note : '');
+        $('#announcementStatus').hidden = false;
+      }
+      approvedBaseline = latestReview && latestReview.status === 'approved'
+        ? {
+            title:announcement.title,
+            details:announcement.details,
+            date:announcement.publish_date || '',
+            audience:canonicalAudience(announcement.audience_json)
+          }
+        : null;
+      if (approvedBaseline) $('#ct').textContent = 'Review approved announcement';
+      publishDate.required = false;
+      setNav(false);
+      dlg.showModal();
+    } finally {
+      if (status.textContent === 'Loading announcement details...') status.hidden = true;
+      endFetch();
     }
-    approvedBaseline = latestReview && latestReview.status === 'approved'
-      ? {
-          title:announcement.title,
-          details:announcement.details,
-          date:announcement.publish_date || '',
-          audience:canonicalAudience(announcement.audience_json)
-        }
-      : null;
-    if (approvedBaseline) $('#ct').textContent = 'Review approved announcement';
-    publishDate.required = false;
-    setNav(false);
-    dlg.showModal();
   }
 
   function canonicalAudience(raw) {
@@ -875,7 +931,7 @@
           var selected = option.value === select.value;
           return '<button type="button" role="option" class="filter-dropdown-option' +
             (selected ? ' is-selected' : '') + '" aria-selected="' + (selected ? 'true' : 'false') +
-            '" data-value="' + escapeHtml(option.value) + '"><span>' + escapeHtml(option.textContent) +
+            '" data-value="' + escapeHtml(option.value) + '"' + (option.disabled ? ' disabled' : '') + '><span>' + escapeHtml(option.textContent) +
             '</span><span class="filter-dropdown-check" aria-hidden="true">' + (selected ? '✓' : '') + '</span></button>';
         }).join('') || '<p class="filter-dropdown-empty">No matching options.</p>';
       }
@@ -891,6 +947,7 @@
       }
 
       function open(focusSearch) {
+        if (trigger.disabled) return;
         clearTimeout(closeTimer);
         render();
         menu.hidden = false;
@@ -947,7 +1004,7 @@
       });
       options.addEventListener('click', function (event) {
         var option = event.target.closest('.filter-dropdown-option');
-        if (!option) return;
+        if (!option || option.disabled) return;
         select.value = option.dataset.value;
         select.dispatchEvent(new Event('change', {bubbles:true}));
         render();
@@ -968,7 +1025,13 @@
     var filterDropdowns = [batchSelect, courseSelect, yearSelect, sectionSelect].map(createFilterDropdown);
 
     async function fetchJson(url) {
-      var response = await fetch(url, {credentials:'same-origin', headers:{Accept:'application/json'}});
+      var response;
+      try {
+        response = await fetch(url, {credentials:'same-origin', headers:{Accept:'application/json'}});
+      } catch (error) {
+        if (error instanceof TypeError) throw new Error('The request failed. Check your connection and try again.');
+        throw error;
+      }
       var result;
       try { result = await response.json(); }
       catch (_) { throw new Error('The server returned an invalid response.'); }
@@ -984,8 +1047,58 @@
           return '<option value="'+escapeHtml(value)+'">'+escapeHtml(labelBuilder(option))+'</option>';
         }).join('');
       select.value = options.some(function (option) { return String(option[valueKey]) === oldValue; }) ? oldValue : '';
+      select.disabled = false;
+      select.removeAttribute('aria-busy');
       var dropdown = filterDropdowns.find(function (item) { return item.select === select; });
-      if (dropdown) dropdown.render();
+      if (dropdown) {
+        var trigger = dropdown.select.nextElementSibling.querySelector('.filter-dropdown-trigger');
+        trigger.disabled = false;
+        trigger.removeAttribute('aria-busy');
+        dropdown.render();
+      }
+    }
+
+    function setOptionsLoading(select, label) {
+      select.innerHTML = '<option value="" disabled selected>Loading ' + escapeHtml(label) + '...</option>';
+      select.disabled = true;
+      select.setAttribute('aria-busy', 'true');
+      var dropdown = filterDropdowns.find(function (item) { return item.select === select; });
+      if (dropdown) {
+        var trigger = dropdown.select.nextElementSibling.querySelector('.filter-dropdown-trigger');
+        trigger.disabled = true;
+        trigger.setAttribute('aria-busy', 'true');
+        dropdown.render();
+      }
+    }
+
+    function setOptionsError(select, label) {
+      select.innerHTML = '<option value="" disabled selected>' + escapeHtml(label) + ' unavailable</option>';
+      select.disabled = true;
+      select.setAttribute('aria-busy', 'false');
+      var dropdown = filterDropdowns.find(function (item) { return item.select === select; });
+      if (dropdown) {
+        var trigger = dropdown.select.nextElementSibling.querySelector('.filter-dropdown-trigger');
+        trigger.disabled = true;
+        trigger.setAttribute('aria-busy', 'false');
+        dropdown.render();
+      }
+    }
+
+    function setButtonLoading(button, label) {
+      button.dataset.originalContent = button.innerHTML;
+      button.disabled = true;
+      button.classList.add('loading');
+      button.setAttribute('aria-busy', 'true');
+      button.innerHTML = '<span class="load-spinner" aria-hidden="true"></span>' + escapeHtml(label);
+    }
+
+    function clearButtonLoading(button) {
+      if (!button.dataset.originalContent) return;
+      button.innerHTML = button.dataset.originalContent;
+      delete button.dataset.originalContent;
+      button.disabled = false;
+      button.classList.remove('loading');
+      button.removeAttribute('aria-busy');
     }
 
     function currentFilters() {
@@ -999,6 +1112,12 @@
     }
 
     async function loadFilterOptions() {
+      setOptionsLoading(batchSelect, 'batches');
+      setOptionsLoading(courseSelect, 'courses');
+      setOptionsLoading(yearSelect, 'year levels');
+      setOptionsLoading(sectionSelect, 'sections');
+      $('#studentResults').innerHTML = '<p class="student-empty loading-message">Loading recipient options...</p>';
+      $('#studentResultCount').textContent = 'Loading...';
       var batchResult = await fetchJson('../php-connections/get-student-batches.php');
       setOptions(batchSelect, 'All Batches', batchResult.batches.map(function (year) { return {year:year}; }), 'year', function (option) { return option.year; });
 
@@ -1010,6 +1129,8 @@
     }
 
     async function reloadDependentOptions() {
+      setOptionsLoading(yearSelect, 'year levels');
+      setOptionsLoading(sectionSelect, 'sections');
       var yearUrl = '../php-connections/get-audience-options.php?kind=year_levels';
       if (batchSelect.value) yearUrl += '&batch=' + encodeURIComponent(batchSelect.value);
       if (courseSelect.value) yearUrl += '&course_id=' + encodeURIComponent(courseSelect.value);
@@ -1020,6 +1141,7 @@
     }
 
     async function reloadSections() {
+      setOptionsLoading(sectionSelect, 'sections');
       var sectionUrl = '../php-connections/get-audience-options.php?kind=sections';
       if (batchSelect.value) sectionUrl += '&batch=' + encodeURIComponent(batchSelect.value);
       if (courseSelect.value) sectionUrl += '&course_id=' + encodeURIComponent(courseSelect.value);
@@ -1033,6 +1155,9 @@
       var results = $('#studentResults');
       var requestNumber = ++studentRequest;
       results.innerHTML = '<p class="student-empty loading-message">Loading matching students...</p>';
+      $('#studentResultCount').textContent = 'Loading...';
+      results.setAttribute('aria-busy', 'true');
+      beginFetch();
       try {
         var params = new URLSearchParams(currentFilters());
         var result = await fetchJson('../php-connections/get-students.php?' + params.toString());
@@ -1040,7 +1165,13 @@
         allStudents = result.students;
         renderStudentRows();
       } catch (error) {
-        if (requestNumber === studentRequest) results.innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>';
+        if (requestNumber === studentRequest) {
+          results.innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>';
+          $('#studentResultCount').textContent = 'Could not load';
+        }
+      } finally {
+        if (requestNumber === studentRequest) results.setAttribute('aria-busy', 'false');
+        endFetch();
       }
     }
 
@@ -1197,7 +1328,11 @@
         var result = await fetchJson('../php-connections/audience-search.php?q=' + encodeURIComponent(query));
         if (requestNumber === suggestionRequest) renderSuggestions(result.suggestions);
       } catch (error) {
-        if (requestNumber === suggestionRequest) renderSuggestions([]);
+        if (requestNumber === suggestionRequest) {
+          suggestions.innerHTML = '<div class="audience-suggestion-empty" role="alert">' + escapeHtml(error.message) + '</div>';
+          suggestions.hidden = false;
+          universalSearch.setAttribute('aria-expanded', 'true');
+        }
       }
     }
 
@@ -1248,12 +1383,25 @@
 
     openAudience.addEventListener('click', async function () {
       wizard.hidden = false;
-      openAudience.hidden = true;
+      setButtonLoading(openAudience, 'Loading audience options...');
+      beginFetch();
+      var loaded = false;
       try {
         await loadFilterOptions();
         await loadStudents();
+        loaded = true;
       } catch (error) {
         $('#studentResults').innerHTML = '<p class="student-empty" role="alert">' + escapeHtml(error.message) + '</p>';
+        $('#studentResultCount').textContent = 'Options unavailable';
+        [batchSelect, courseSelect, yearSelect, sectionSelect].forEach(function (select) {
+          if (select.disabled && select.getAttribute('aria-busy') === 'true') {
+            setOptionsError(select, select.parentElement.querySelector('span').textContent.trim());
+          }
+        });
+      } finally {
+        openAudience.hidden = loaded;
+        clearButtonLoading(openAudience);
+        endFetch();
       }
     });
 
@@ -1261,6 +1409,9 @@
 
     batchSelect.addEventListener('change', async function () {
       invalidateAudience();
+      setOptionsLoading(courseSelect, 'courses');
+      setOptionsLoading(yearSelect, 'year levels');
+      setOptionsLoading(sectionSelect, 'sections');
       try {
         var courseUrl = '../php-connections/get-audience-options.php?kind=courses';
         if (batchSelect.value) courseUrl += '&batch=' + encodeURIComponent(batchSelect.value);
@@ -1268,7 +1419,12 @@
         setOptions(courseSelect, 'All Courses', courseResult.options, 'id', function (option) { return option.code + ' — ' + option.name; });
         await reloadDependentOptions();
         await loadStudents();
-      } catch (error) { $('#studentResults').innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>'; }
+      } catch (error) {
+        [courseSelect, yearSelect, sectionSelect].forEach(function (select) {
+          setOptionsError(select, select.parentElement.querySelector('span').textContent.trim());
+        });
+        $('#studentResults').innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>';
+      }
     });
 
     courseSelect.addEventListener('change', async function () {
@@ -1276,7 +1432,12 @@
       try {
         await reloadDependentOptions();
         await loadStudents();
-      } catch (error) { $('#studentResults').innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>'; }
+      } catch (error) {
+        [yearSelect, sectionSelect].forEach(function (select) {
+          setOptionsError(select, select.parentElement.querySelector('span').textContent.trim());
+        });
+        $('#studentResults').innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>';
+      }
     });
 
     yearSelect.addEventListener('change', async function () {
@@ -1284,7 +1445,10 @@
       try {
         await reloadSections();
         await loadStudents();
-      } catch (error) { $('#studentResults').innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>'; }
+      } catch (error) {
+        setOptionsError(sectionSelect, sectionSelect.parentElement.querySelector('span').textContent.trim());
+        $('#studentResults').innerHTML = '<p class="student-empty" role="alert">'+escapeHtml(error.message)+'</p>';
+      }
     });
 
     sectionSelect.addEventListener('change', function () {
@@ -1301,7 +1465,7 @@
     universalSearch.addEventListener('input', function () {
       var query = universalSearch.value.trim();
       clearTimeout(searchTimer);
-      if (query.length < 2) { closeSuggestions(); return; }
+      if (query.length < 2) { suggestionRequest++; closeSuggestions(); return; }
       searchTimer = setTimeout(function () { searchSuggestions(query); }, 220);
     });
     universalSearch.addEventListener('keydown', function (event) {
@@ -1380,7 +1544,7 @@
 
     $('#addAllMatching').addEventListener('click', async function () {
       var button = $('#addAllMatching');
-      button.disabled = true;
+      setButtonLoading(button, 'Loading eligible students...');
       try {
         var params = new URLSearchParams(currentFilters());
         params.delete('search');
@@ -1394,7 +1558,7 @@
       } catch (error) {
         $('#audienceBuilderFeedback').textContent = error.message;
       } finally {
-        button.disabled = false;
+        clearButtonLoading(button);
       }
     });
 
@@ -1410,9 +1574,9 @@
     });
 
     function showDashboardToast(message, type) {
-      var toast = $('#dashboardToast');
+      var toast = dlg.open ? $('#announcementModalToast') : $('#dashboardToast');
       toast.textContent = message;
-      toast.className = 'toast ' + (type === 'error' ? 'toast-error' : 'toast-success');
+      toast.className = 'toast toast-' + (type || 'success');
       toast.hidden = false;
       clearTimeout(toast.hideTimer);
       toast.hideTimer = setTimeout(function () { toast.hidden = true; }, 7000);
@@ -1448,13 +1612,13 @@
       if (isPublish && principalReviewRequired) {
         announcementStatus.textContent = 'This announcement is awaiting Principal review and cannot be published yet.';
         announcementStatus.hidden = false;
-        showDashboardToast(announcementStatus.textContent, 'error');
+        showDashboardToast(announcementStatus.textContent, 'warning');
         return;
       }
       if (isPublish && approvedBaseline && !approvedContentIsUnchanged()) {
         announcementStatus.textContent = 'This approved announcement has changed. Request Principal Review again before publishing.';
         announcementStatus.hidden = false;
-        showDashboardToast(announcementStatus.textContent, 'error');
+        showDashboardToast(announcementStatus.textContent, 'warning');
         return;
       }
 
@@ -1462,11 +1626,18 @@
       this.dataset.busy = '1';
       buttons.forEach(function (button) {
         button.disabled = true;
-        if (button === submitter) button.classList.add('loading');
       });
+      var submitterContent = submitter.innerHTML;
+      submitter.classList.add('loading');
+      submitter.setAttribute('aria-busy', 'true');
+      submitter.innerHTML = '<span class="load-spinner" aria-hidden="true"></span>' +
+        escapeHtml(isPublish ? 'Publishing...' : isReview ? 'Submitting review...' : 'Saving draft...');
+      document.body.classList.add('is-submitting');
       if (isPublish) showSendingOverlay(true);
-      announcementStatus.textContent = isPublish ? 'Sending announcement...' : 'Saving draft...';
+      announcementStatus.textContent = isPublish ? 'Publishing announcement...' : isReview ? 'Submitting for Principal review...' : 'Saving draft...';
       announcementStatus.hidden = false;
+      var refreshAfterSubmit = false;
+      var deliveryDetailsId = null;
       try {
         var data = new FormData(this);
         data.set('action', isPublish ? 'publish' : (isReview ? 'request_principal_review' : 'save_draft'));
@@ -1483,7 +1654,7 @@
           throw error;
         }
         if (result.announcement_id) $('#announcementId').value = result.announcement_id;
-        await refreshAnnouncements();
+        refreshAfterSubmit = true;
         if (isPublish) {
           principalReviewRequired = false;
           approvedBaseline = null;
@@ -1494,22 +1665,23 @@
           dashboardStatus.textContent = announcementStatus.textContent;
           dashboardStatus.hidden = false;
           showSendingOverlay(false);
-          showDashboardToast(announcementStatus.textContent, 'success');
           dlg.close();
+          showDashboardToast(announcementStatus.textContent, 'success');
         } else if (isReview) {
           $('#publicationMode').value = 'approved_review';
           approvedBaseline = null;
           principalReviewRequired = true;
-          announcementStatus.textContent = 'Pending Principal Review. No emails have been sent.';
-          showDashboardToast(announcementStatus.textContent, 'success');
+          announcementStatus.textContent = 'Successfully Submitted – Awaiting Principal Approval. No emails have been sent.';
+          announcementStatus.hidden = false;
+          showDashboardToast('Successfully Submitted – Awaiting Principal Approval.', 'success');
         } else {
           announcementStatus.textContent = 'Draft saved. It will remain available in Drafts until you delete or publish it.';
           showDashboardToast(announcementStatus.textContent, 'success');
         }
       } catch (error) {
         if (isPublish && error.response && error.response.announcement_id) {
-          await refreshAnnouncements();
-          await showAnnouncementDetails(error.response.announcement_id);
+          refreshAfterSubmit = true;
+          deliveryDetailsId = error.response.announcement_id;
         }
         announcementStatus.textContent = error instanceof TypeError
           ? 'The request failed. Check your connection and try again.'
@@ -1517,12 +1689,20 @@
         showDashboardToast(announcementStatus.textContent, 'error');
       } finally {
         if (isPublish) showSendingOverlay(false);
+        document.body.classList.remove('is-submitting');
         delete this.dataset.busy;
         buttons.forEach(function (button) {
           button.disabled = false;
           button.classList.remove('loading');
+          button.removeAttribute('aria-busy');
         });
+        submitter.innerHTML = submitterContent;
+        submitter.removeAttribute('aria-busy');
         updatePublishButton();
+      }
+      if (refreshAfterSubmit) {
+        await refreshAnnouncements();
+        if (deliveryDetailsId) await showAnnouncementDetails(deliveryDetailsId);
       }
     });
 

@@ -7,6 +7,44 @@
   var detailDialog = document.getElementById('principalDetails');
   var selectedRequest = null;
   var selectedAnnouncementReview = null;
+  var toastTimer = null;
+  var activeFetches = 0;
+
+  function beginFetch() {
+    activeFetches++;
+    page.classList.add('is-fetching');
+  }
+
+  function endFetch() {
+    activeFetches = Math.max(0, activeFetches - 1);
+    if (activeFetches === 0) page.classList.remove('is-fetching');
+  }
+
+  function setButtonLoading(button, label) {
+    button.dataset.originalContent = button.innerHTML;
+    button.disabled = true;
+    button.classList.add('loading');
+    button.setAttribute('aria-busy', 'true');
+    button.innerHTML = '<span class="load-spinner" aria-hidden="true"></span>' + escapeHtml(label);
+  }
+
+  function clearButtonLoading(button) {
+    if (!button.dataset.originalContent) return;
+    button.innerHTML = button.dataset.originalContent;
+    delete button.dataset.originalContent;
+    button.disabled = false;
+    button.classList.remove('loading');
+    button.removeAttribute('aria-busy');
+  }
+
+  function showPrincipalFeedback(message, type) {
+    var toast = document.getElementById(detailDialog.open ? 'principalModalToast' : 'principalToast');
+    toast.textContent = message;
+    toast.className = 'toast toast-' + type;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.hidden = true; }, 7000);
+  }
 
   function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
@@ -86,23 +124,33 @@
     if (!selectedRequest || !window.confirm('Are you sure you want to ' + decision + ' this request?')) return;
     var buttons = Array.from(document.querySelectorAll('[data-principal-decision]'));
     buttons.forEach(function (item) { item.disabled = true; });
+    setButtonLoading(button, decision === 'approved' ? 'Approving...' : 'Denying...');
     var data = new FormData();
     data.set('csrf_token', csrfToken);
     data.set('action', 'principal_decision');
     data.set('request_id', selectedRequest.id);
     data.set('decision', decision);
+    var decisionSaved = false;
     try {
       await requestJson('../php-connections/request-management.php', {method:'POST', body:data});
-      detailDialog.close();
-      await refreshRequests();
+      decisionSaved = true;
     } catch (error) {
-      window.alert(error.message);
+      showPrincipalFeedback(error.message, 'error');
+    } finally {
       buttons.forEach(function (item) { item.disabled = false; });
+      clearButtonLoading(button);
     }
+    if (!decisionSaved) return;
+    detailDialog.close();
+    await refreshRequests();
+    showPrincipalFeedback(decision === 'approved' ? 'Request approved.' : 'Request denied.', 'success');
   }
 
   async function refreshRequests() {
-    requestsElement.innerHTML = '<div class="empty box"><b>Loading forwarded requests</b>Checking the shared request records.</div>';
+    var refreshButton = document.getElementById('refreshApprovals');
+    setButtonLoading(refreshButton, 'Refreshing...');
+    requestsElement.innerHTML = '<div class="empty box loading-message"><b>Loading forwarded requests</b>Checking the shared request records.</div>';
+    beginFetch();
     try {
       var result = await requestJson('../php-connections/request-management.php?action=principal_list');
       requestsElement.replaceChildren();
@@ -121,6 +169,9 @@
       });
     } catch (error) {
       requestsElement.innerHTML = '<div class="empty box" role="alert"><b>Forwarded requests could not be loaded</b>' + escapeHtml(error.message) + '</div>';
+    } finally {
+      clearButtonLoading(refreshButton);
+      endFetch();
     }
   }
 
@@ -191,27 +242,60 @@
   async function decideAnnouncement(decision, note) {
     if (!selectedAnnouncementReview) return;
     if (decision === 'changes_requested' && !note.trim()) {
-      window.alert('Principal Review Notes are required when requesting changes.');
+      showPrincipalFeedback('Principal Review Notes are required when requesting changes.', 'warning');
       return;
     }
+    var buttons = Array.from(document.querySelectorAll('#principalDetailActions button'));
+    var submitButton = buttons.find(function (button) { return button.textContent.trim() === (decision === 'approved' ? 'Approve' : 'Request Changes'); });
+    buttons.forEach(function (button) { button.disabled = true; });
+    if (submitButton) setButtonLoading(submitButton, decision === 'approved' ? 'Approving...' : 'Requesting changes...');
     var data = new FormData();
     data.set('csrf_token', csrfToken);
     data.set('action', 'principal_decision');
     data.set('review_id', String(selectedAnnouncementReview.review_id));
     data.set('decision', decision);
     data.set('review_note', note.trim());
+    var decisionSaved = false;
     try {
       await requestJson('../php-connections/announcement-management.php', {method:'POST', body:data});
-      detailDialog.close();
-      await refreshAnnouncementReviews();
+      decisionSaved = true;
     } catch (error) {
-      window.alert(error.message);
+      showPrincipalFeedback(error.message, 'error');
+    } finally {
+      buttons.forEach(function (button) { button.disabled = false; });
+      if (submitButton) clearButtonLoading(submitButton);
     }
+    if (!decisionSaved) return;
+    selectedAnnouncementReview.review_status = decision;
+    selectedAnnouncementReview.review_note = note.trim();
+    var badge = document.getElementById('principalDetailStatus');
+    badge.className = 'status-badge ' + decision;
+    badge.textContent = decision === 'approved' ? 'Approved – Ready to Publish' : 'Changes Requested';
+    var reviewNote = document.getElementById('principalReviewNote');
+    if (reviewNote) reviewNote.remove();
+    var actions = document.getElementById('principalDetailActions');
+    actions.replaceChildren();
+    var closeButton = document.createElement('button');
+    closeButton.className = 'btn ghost';
+    closeButton.type = 'button';
+    closeButton.textContent = 'Close';
+    closeButton.dataset.closePrincipal = '';
+    actions.appendChild(closeButton);
+    showPrincipalFeedback(
+      decision === 'approved'
+        ? 'Announcement approved. OSA Admin can publish it when ready.'
+        : 'Changes requested. The OSA Admin has been notified in the announcement status.',
+      'success'
+    );
+    await refreshAnnouncementReviews();
   }
 
   async function refreshAnnouncementReviews() {
     var element = document.getElementById('principalAnnouncementReviews');
-    element.innerHTML = '<div class="empty box"><b>Loading announcement reviews</b>Checking submitted announcement plans.</div>';
+    var refreshButton = document.getElementById('refreshAnnouncementReviews');
+    setButtonLoading(refreshButton, 'Refreshing...');
+    element.innerHTML = '<div class="empty box loading-message"><b>Loading announcement reviews</b>Checking submitted announcement plans.</div>';
+    beginFetch();
     try {
       var result = await requestJson('../php-connections/announcement-management.php?action=principal_list');
       element.replaceChildren();
@@ -239,6 +323,9 @@
       });
     } catch (error) {
       element.innerHTML = '<div class="empty box" role="alert"><b>Announcement reviews could not be loaded</b>' + escapeHtml(error.message) + '</div>';
+    } finally {
+      clearButtonLoading(refreshButton);
+      endFetch();
     }
   }
 
