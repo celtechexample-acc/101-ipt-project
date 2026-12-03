@@ -164,30 +164,8 @@ if ($audience['mode'] === 'all_active') {
     announcement_publish_response(['ok' => false, 'message' => 'Choose a valid recipient mode.'], 422);
 }
 
-if ($publicationMode === 'approved_review') {
-    if ($announcementId === '') {
-        announcement_publish_response(['ok' => false, 'message' => 'This announcement must be submitted and approved before publication.'], 422);
-    }
-    $versionHash = announcement_publish_version_hash($title, $details, $date, $audience);
-    $approvalStmt = $db->prepare("
-        SELECT 1
-        FROM announcement_approval_requests r
-        JOIN announcements a ON a.id = r.announcement_id
-        WHERE r.announcement_id = :announcement_id
-          AND r.version_hash = :version_hash
-          AND r.status = 'approved'
-          AND r.reviewed_at IS NOT NULL
-          AND a.created_by = :created_by
-        LIMIT 1
-    ");
-    $approvalStmt->execute([
-        ':announcement_id' => $announcementId,
-        ':version_hash' => $versionHash,
-        ':created_by' => $adminId,
-    ]);
-    if ($approvalStmt->fetchColumn() === false) {
-        announcement_publish_response(['ok' => false, 'message' => 'This announcement has not been approved in its current version. Submit it for Principal review again.'], 409);
-    }
+if ($publicationMode === 'approved_review' && $announcementId === '') {
+    announcement_publish_response(['ok' => false, 'message' => 'This announcement must be submitted and approved before publication.'], 422);
 }
 
 $summary = announcement_recipient_summary($students);
@@ -221,6 +199,43 @@ try {
             $response['message'] = 'This publish request has already been processed. Review its delivery results in announcement history.';
         }
         announcement_publish_response($response, $existing['status'] === 'published' ? 200 : 502);
+    }
+
+    if ($announcementId !== '') {
+        $approvalHistory = $db->prepare('
+            SELECT 1
+            FROM announcement_approval_requests r
+            JOIN announcements a ON a.id = r.announcement_id
+            WHERE r.announcement_id = :announcement_id AND a.created_by = :created_by
+            LIMIT 1
+        ');
+        $approvalHistory->execute([
+            ':announcement_id' => $announcementId,
+            ':created_by' => $adminId,
+        ]);
+        if ($publicationMode === 'approved_review' || $approvalHistory->fetchColumn() !== false) {
+            $versionHash = announcement_publish_version_hash($title, $details, $date, $audience);
+            $approvalStmt = $db->prepare("
+                SELECT 1
+                FROM announcement_approval_requests r
+                JOIN announcements a ON a.id = r.announcement_id
+                WHERE r.announcement_id = :announcement_id
+                  AND r.version_hash = :version_hash
+                  AND r.status = 'approved'
+                  AND r.reviewed_at IS NOT NULL
+                  AND a.created_by = :created_by
+                LIMIT 1
+            ");
+            $approvalStmt->execute([
+                ':announcement_id' => $announcementId,
+                ':version_hash' => $versionHash,
+                ':created_by' => $adminId,
+            ]);
+            if ($approvalStmt->fetchColumn() === false) {
+                $db->rollBack();
+                announcement_publish_response(['ok' => false, 'message' => 'This announcement has not been approved in its current version. Submit it for Principal review again.'], 409);
+            }
+        }
     }
 
     if ($announcementId !== '') {

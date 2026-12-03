@@ -47,7 +47,7 @@ if ($method === 'GET') {
     if ($action === 'list') {
         try {
             $stmt = $db->prepare('
-                SELECT a.id, a.title, a.audience_json, a.publish_date, a.status, a.created_at, a.updated_at,
+                SELECT a.id, a.title, a.details, a.audience_json, a.publish_date, a.status, a.created_at, a.updated_at,
                        a.published_at, a.sent_count, a.failed_count, a.excluded_count,
                        (SELECT COUNT(*) FROM announcement_recipients r WHERE r.announcement_id = a.id) AS recipient_count
                 FROM announcements a
@@ -56,7 +56,53 @@ if ($method === 'GET') {
                 LIMIT 500
             ');
             $stmt->execute([':created_by' => $adminId]);
-            announcement_management_response(['ok' => true, 'announcements' => $stmt->fetchAll()]);
+            $announcements = $stmt->fetchAll();
+            if ($announcements !== []) {
+                $indexById = [];
+                foreach ($announcements as $index => $announcement) {
+                    $announcements[$index]['review_status'] = null;
+                    $announcements[$index]['review_note'] = '';
+                    $announcements[$index]['review_submitted_at'] = null;
+                    $announcements[$index]['reviewed_at'] = null;
+                    $indexById[$announcement['id']] = $index;
+                }
+
+                $placeholders = implode(',', array_fill(0, count($indexById), '?'));
+                $reviews = $db->prepare("
+                    SELECT announcement_id, version_hash, status, review_note, submitted_at, reviewed_at
+                    FROM announcement_approval_requests
+                    WHERE announcement_id IN ($placeholders)
+                    ORDER BY submitted_at DESC, id DESC
+                ");
+                $reviews->execute(array_keys($indexById));
+                foreach ($reviews->fetchAll() as $review) {
+                    $index = $indexById[$review['announcement_id']] ?? null;
+                    if ($index === null) {
+                        continue;
+                    }
+                    $announcement = $announcements[$index];
+                    if ($announcement['review_status'] !== null) {
+                        continue;
+                    }
+                    $audience = json_decode((string) $announcement['audience_json'], true);
+                    if (!is_array($audience)) {
+                        continue;
+                    }
+                    $currentVersion = announcement_review_version_hash(
+                        $announcement['title'],
+                        $announcement['details'],
+                        $announcement['publish_date'] ?? '',
+                        $audience
+                    );
+                    if (hash_equals($currentVersion, $review['version_hash'])) {
+                        $announcements[$index]['review_status'] = $review['status'];
+                        $announcements[$index]['review_note'] = $review['review_note'];
+                        $announcements[$index]['review_submitted_at'] = $review['submitted_at'];
+                        $announcements[$index]['reviewed_at'] = $review['reviewed_at'];
+                    }
+                }
+            }
+            announcement_management_response(['ok' => true, 'announcements' => $announcements]);
         } catch (Throwable $error) {
             error_log('Announcement history load failed: ' . $error->getMessage());
             announcement_management_response(['ok' => false, 'message' => 'Announcement history could not be loaded. Please try again.'], 500);
@@ -71,6 +117,27 @@ if ($method === 'GET') {
         if (!isset($_SESSION['user_id']) || !is_osa_admin($db)) {
             announcement_management_response(['ok' => false, 'message' => 'Please log in to the OSA Admin account.'], 401);
         }
+        $announcementStmt = $db->prepare("
+            SELECT a.title, a.details, a.audience_json, a.publish_date
+            FROM announcements a
+            WHERE a.id = :id AND a.created_by = :created_by
+            LIMIT 1
+        ");
+        $announcementStmt->execute([':id' => $id, ':created_by' => (int) $_SESSION['user_id']]);
+        $announcement = $announcementStmt->fetch();
+        if ($announcement === false) {
+            announcement_management_response(['ok' => false, 'message' => 'Announcement not found.'], 404);
+        }
+        $audience = json_decode((string) $announcement['audience_json'], true);
+        if (!is_array($audience)) {
+            announcement_management_response(['ok' => true, 'reviews' => []]);
+        }
+        $versionHash = announcement_review_version_hash(
+            $announcement['title'],
+            $announcement['details'],
+            $announcement['publish_date'] ?? '',
+            $audience
+        );
         $stmt = $db->prepare("
             SELECT r.id, r.announcement_id, r.version_hash, r.status, r.review_note,
                    r.submitted_at, r.reviewed_at, r.reviewed_by,
@@ -79,9 +146,14 @@ if ($method === 'GET') {
             LEFT JOIN users u ON u.id = r.reviewed_by
             JOIN announcements a ON a.id = r.announcement_id
             WHERE r.announcement_id = :id AND a.created_by = :created_by
+              AND r.version_hash = :version_hash
             ORDER BY r.submitted_at DESC, r.id DESC
         ");
-        $stmt->execute([':id' => $id, ':created_by' => (int) $_SESSION['user_id']]);
+        $stmt->execute([
+            ':id' => $id,
+            ':created_by' => (int) $_SESSION['user_id'],
+            ':version_hash' => $versionHash,
+        ]);
         announcement_management_response(['ok' => true, 'reviews' => $stmt->fetchAll()]);
     }
 
