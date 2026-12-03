@@ -88,9 +88,9 @@
 
   </div>
 
-  <section class="view panel" id="v-drafts" hidden data-title="Drafts" data-sub="Saved announcements you can reopen, edit, publish, or delete.">
+  <section class="view panel" id="v-drafts" hidden data-title="Drafts" data-sub="Saved announcements and items returned for revision.">
     <div class="sec-head"><h2>Saved drafts</h2></div>
-    <div class="scroll"><table><thead><tr><th>Title</th><th>Audience</th><th>Last edited</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>Title</th><th>Status</th><th>Audience</th><th>Last edited</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
   </section>
 
   <section class="view panel" id="v-approved-announcements" hidden data-title="Approved Announcements" data-sub="Principal-approved announcements ready for OSA Admin review and publishing.">
@@ -187,6 +187,7 @@
         </div>
         <div class="audience-compact" id="audienceCompact" hidden aria-live="polite"></div>
         <p class="hint" id="announcementStatus" role="status" aria-live="polite" hidden></p>
+        <section class="review-history" id="principalReviewHistory" aria-label="Principal review history" hidden></section>
         <div class="audience-wizard" id="audienceWizard" hidden>
           <div class="audience-builder-heading">
             <div><h3>Build Student Audience</h3><p>Search, filter, and review eligible recipients in one view.</p></div>
@@ -542,7 +543,7 @@
       emptyTableRow(dashboardBody, 8, 'No announcements yet', 'Create one to notify eligible students.');
       emptyTableRow(historyBody, 8, 'No announcement history', 'Published announcements and delivery results will appear here.');
     }
-    if (!drafts.length) emptyTableRow(draftBody, 4, 'No drafts', 'Saved drafts will appear here.');
+    if (!drafts.length) emptyTableRow(draftBody, 5, 'No drafts', 'Saved drafts will appear here.');
     var approvedAnnouncements = announcements.filter(isAwaitingPublication);
     $('#approvedAnnouncementNavCount').textContent = approvedAnnouncements.length ? String(approvedAnnouncements.length) : '';
     if (!approvedAnnouncements.length) {
@@ -607,6 +608,12 @@
       if (isDraftAnnouncement(item)) {
         var draftRow = document.createElement('tr');
         addCell(draftRow, item.title);
+        var draftStatus = addCell(draftRow, '');
+        var draftBadge = document.createElement('span');
+        draftBadge.className = 'announcement-status-badge' +
+          (item.review_status === 'changes_requested' ? ' is-changes-requested' : '');
+        draftBadge.textContent = item.review_status === 'changes_requested' ? 'Changes Requested' : 'Draft';
+        draftStatus.appendChild(draftBadge);
         addCell(draftRow, audience);
         addCell(draftRow, item.updated_at);
         var draftActions = addCell(draftRow, '');
@@ -680,7 +687,7 @@
     [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) {
       var row = document.createElement('tr');
       var cell = document.createElement('td');
-      cell.colSpan = tbody === draftBody ? 4 : (tbody === approvedBody ? 5 : 8);
+      cell.colSpan = tbody === draftBody ? 5 : (tbody === approvedBody ? 5 : 8);
       cell.className = 'empty loading-message';
       cell.textContent = 'Loading announcements...';
       row.appendChild(cell);
@@ -703,7 +710,7 @@
       [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) {
         var row = document.createElement('tr');
         var cell = document.createElement('td');
-        cell.colSpan = tbody === draftBody ? 4 : (tbody === approvedBody ? 5 : 8);
+        cell.colSpan = tbody === draftBody ? 5 : (tbody === approvedBody ? 5 : 8);
         cell.className = 'empty';
         cell.setAttribute('role', 'alert');
         cell.textContent = 'Announcements could not be loaded: ' + error.message;
@@ -925,6 +932,10 @@
     var status = $('#dashboardStatus');
     status.textContent = 'Loading announcement details...';
     status.hidden = false;
+    principalReviewRequired = false;
+    approvedBaseline = null;
+    $('#principalReviewHistory').replaceChildren();
+    $('#principalReviewHistory').hidden = true;
     beginFetch();
     try {
       var result = await requestJson('../php-connections/announcement-management.php?action=details&id=' + encodeURIComponent(id));
@@ -942,18 +953,72 @@
       $('#announcementStatus').textContent = '';
       await window.announcementAudience.restore(announcement.audience_json);
       var reviewResult = await requestJson('../php-connections/announcement-management.php?action=review_status&id=' + encodeURIComponent(id));
-      var latestReview = reviewResult.reviews[0] || null;
-      principalReviewRequired = Boolean(latestReview && latestReview.status !== 'approved');
+      var latestReview = reviewResult.current_review || null;
+      var priorChangeRequest = latestReview ? null : reviewResult.reviews.find(function (review) {
+        return review.status === 'changes_requested';
+      });
+      principalReviewRequired = reviewResult.reviews.length > 0 && (!latestReview || latestReview.status !== 'approved');
       $('#publicationMode').value = latestReview && latestReview.status === 'approved' ? 'approved_review' : 'direct';
+      if ((latestReview && latestReview.status === 'changes_requested') || priorChangeRequest) {
+        $('#ct').textContent = 'Revise announcement';
+      }
+      var reviewHistory = $('#principalReviewHistory');
+      reviewHistory.replaceChildren();
+      var historyEntries = [];
+      reviewResult.reviews.forEach(function (review) {
+        var pastDecisions = [];
+        try {
+          pastDecisions = JSON.parse(review.review_history_json || '[]');
+          if (!Array.isArray(pastDecisions)) pastDecisions = [];
+        } catch (_) {
+          pastDecisions = [];
+        }
+        pastDecisions.forEach(function (decision) {
+          historyEntries.push({
+            status:decision.status,
+            note:decision.review_note,
+            reviewed_at:decision.reviewed_at
+          });
+        });
+        if (review.status !== 'pending' && review.review_note) {
+          historyEntries.push({
+            status:review.status,
+            note:review.review_note,
+            reviewed_at:review.reviewed_at
+          });
+        }
+      });
+      if (historyEntries.length) {
+        var historyTitle = document.createElement('strong');
+        historyTitle.textContent = 'Principal review notes';
+        var historyList = document.createElement('ul');
+        historyEntries.forEach(function (entry) {
+          var listItem = document.createElement('li');
+          var statusLabel = entry.status === 'changes_requested' ? 'Changes Requested' : 'Approved';
+          listItem.textContent = statusLabel + (entry.reviewed_at ? ' · ' + entry.reviewed_at : '') +
+            ': ' + entry.note;
+          historyList.appendChild(listItem);
+        });
+        reviewHistory.append(historyTitle, historyList);
+        reviewHistory.hidden = false;
+      } else {
+        reviewHistory.hidden = true;
+      }
       if (latestReview) {
         var reviewLabels = {
           pending:'Pending Principal Review',
           approved:'Approved – Ready to Publish',
           changes_requested:'Changes Requested'
         };
-        $('#announcementStatus').textContent = reviewLabels[latestReview.status] +
-          (latestReview.review_note ? ' — Principal Review Notes: ' + latestReview.review_note : '');
+        $('#announcementStatus').textContent = reviewLabels[latestReview.status];
         $('#announcementStatus').hidden = false;
+      } else if (principalReviewRequired) {
+        $('#announcementStatus').textContent = priorChangeRequest
+          ? 'Changes Requested — edit this announcement and submit the updated version for review.'
+          : 'This announcement has prior Principal review history. Submit the updated version for review before publishing.';
+        $('#announcementStatus').hidden = false;
+      } else {
+        $('#announcementStatus').hidden = true;
       }
       approvedBaseline = latestReview && latestReview.status === 'approved'
         ? {

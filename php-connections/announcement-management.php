@@ -94,10 +94,12 @@ if ($method === 'GET') {
                         $announcement['publish_date'] ?? '',
                         $audience
                     );
-                    if (hash_equals($currentVersion, $review['version_hash'])) {
+                    $versionMatches = hash_equals($currentVersion, $review['version_hash']);
+                    if ($versionMatches || $review['status'] === 'changes_requested') {
                         $announcements[$index]['review_status'] = $review['status'];
                         $announcements[$index]['review_id'] = (int) $review['id'];
                         $announcements[$index]['review_trashed'] = $review['trashed_at'] !== null;
+                        $announcements[$index]['review_version_matches'] = $versionMatches;
                         $announcements[$index]['review_note'] = $review['review_note'];
                         $announcements[$index]['review_submitted_at'] = $review['submitted_at'];
                         $announcements[$index]['reviewed_at'] = $review['reviewed_at'];
@@ -142,21 +144,32 @@ if ($method === 'GET') {
         );
         $stmt = $db->prepare("
             SELECT r.id, r.announcement_id, r.version_hash, r.status, r.review_note,
-                   r.submitted_at, r.reviewed_at, r.reviewed_by,
+                   r.review_history_json, r.submitted_at, r.reviewed_at, r.reviewed_by,
+                   r.trashed_at,
                    u.name AS reviewer_name
             FROM announcement_approval_requests r
             LEFT JOIN users u ON u.id = r.reviewed_by
             JOIN announcements a ON a.id = r.announcement_id
             WHERE r.announcement_id = :id AND a.created_by = :created_by AND a.deleted_at IS NULL
-              AND r.version_hash = :version_hash
             ORDER BY r.submitted_at DESC, r.id DESC
         ");
         $stmt->execute([
             ':id' => $id,
             ':created_by' => (int) $_SESSION['user_id'],
-            ':version_hash' => $versionHash,
         ]);
-        announcement_management_response(['ok' => true, 'reviews' => $stmt->fetchAll()]);
+        $reviews = $stmt->fetchAll();
+        $currentReview = null;
+        foreach ($reviews as $review) {
+            if ($currentReview === null && $review['trashed_at'] === null
+                && hash_equals($versionHash, $review['version_hash'])) {
+                $currentReview = $review;
+            }
+        }
+        announcement_management_response([
+            'ok' => true,
+            'current_review' => $currentReview,
+            'reviews' => $reviews,
+        ]);
     }
 
     if ($action === 'details') {
@@ -302,7 +315,8 @@ if ($action === 'request_principal_review') {
         $normalizedAudienceJson = json_encode($audience, JSON_THROW_ON_ERROR);
         $versionHash = announcement_review_version_hash($title, $details, $date, $audience);
         $existing = $db->prepare("
-            SELECT id, status FROM announcement_approval_requests
+            SELECT id, status, review_note, reviewed_at, reviewed_by, review_history_json, trashed_at
+            FROM announcement_approval_requests
             WHERE announcement_id = :id AND version_hash = :hash
             LIMIT 1
         ");
@@ -317,6 +331,39 @@ if ($action === 'request_principal_review') {
             $insert->execute([
                 ':id' => $id, ':submitted_by' => $adminId, ':hash' => $versionHash,
             ]);
+        } elseif ($existingReview['status'] === 'changes_requested'
+            && $existingReview['trashed_at'] === null) {
+            $history = json_decode((string) $existingReview['review_history_json'], true);
+            if (!is_array($history)) {
+                throw new RuntimeException('Announcement review history is invalid.');
+            }
+            if ($existingReview['review_note'] !== '') {
+                $history[] = [
+                    'status' => 'changes_requested',
+                    'review_note' => $existingReview['review_note'],
+                    'reviewed_at' => $existingReview['reviewed_at'],
+                    'reviewed_by' => $existingReview['reviewed_by'] === null
+                        ? null
+                        : (int) $existingReview['reviewed_by'],
+                ];
+            }
+            $resubmit = $db->prepare("
+                UPDATE announcement_approval_requests
+                SET status = 'pending', review_note = '', review_history_json = :history,
+                    reviewed_by = NULL, reviewed_at = NULL, submitted_at = CURRENT_TIMESTAMP
+                WHERE id = :id AND status = 'changes_requested' AND trashed_at IS NULL
+            ");
+            $resubmit->execute([
+                ':history' => json_encode($history, JSON_THROW_ON_ERROR),
+                ':id' => $existingReview['id'],
+            ]);
+            if ($resubmit->rowCount() !== 1) {
+                $db->rollBack();
+                announcement_management_response([
+                    'ok' => false,
+                    'message' => 'This announcement review changed before it could be resubmitted. Refresh and try again.',
+                ], 409);
+            }
         } elseif ($existingReview['status'] !== 'pending') {
             $db->rollBack();
             announcement_management_response([

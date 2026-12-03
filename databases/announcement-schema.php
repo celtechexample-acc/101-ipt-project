@@ -41,6 +41,7 @@ function ensure_announcement_schema(PDO $db): void
                     status IN ('pending', 'approved', 'changes_requested')
                 ),
                 review_note TEXT NOT NULL DEFAULT '',
+                review_history_json TEXT NOT NULL DEFAULT '[]',
                 reviewed_by INTEGER REFERENCES users(id) ON DELETE RESTRICT,
                 submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 reviewed_at TEXT,
@@ -60,6 +61,9 @@ function ensure_announcement_schema(PDO $db): void
         }
         if (!in_array('trashed_by', $reviewColumns, true)) {
             $db->exec('ALTER TABLE announcement_approval_requests ADD COLUMN trashed_by INTEGER REFERENCES users(id) ON DELETE SET NULL');
+        }
+        if (!in_array('review_history_json', $reviewColumns, true)) {
+            $db->exec("ALTER TABLE announcement_approval_requests ADD COLUMN review_history_json TEXT NOT NULL DEFAULT '[]'");
         }
         $db->exec('CREATE INDEX IF NOT EXISTS announcement_approval_status ON announcement_approval_requests(status, submitted_at DESC)');
         $db->exec('CREATE INDEX IF NOT EXISTS announcement_approval_announcement ON announcement_approval_requests(announcement_id, submitted_at DESC)');
