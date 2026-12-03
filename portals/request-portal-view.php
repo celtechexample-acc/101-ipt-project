@@ -19,7 +19,7 @@ $portalRoleHtml = htmlspecialchars($portalRole, ENT_QUOTES, 'UTF-8');
 <div class="page-loading" aria-hidden="true"><span></span></div>
 <div class="scrim"></div>
 <aside class="panel" id="sidebar">
-  <div class="brand"><img class="portal-sidebar-logo" src="../logo/image/icons/converted.png" alt="CELTECH logo"><div><b>CELTECH OSSA</b><small><?= $portalRoleHtml ?> Portal</small></div></div>
+  <div class="brand"><img class="brand-logo" src="../logo/image/icons/converted.png" alt="Central Luzon College of Science and Technology logo"><div><b>CELTECH OSSA</b><small><?= $portalRoleHtml ?> Portal</small></div></div>
   <nav aria-label="Portal menu"><a href="#request" data-go="request" aria-current="page">Request</a></nav>
 </aside>
 <main class="portal-main">

@@ -17,7 +17,7 @@ $csrfToken = htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8');
 <div class="page-loading" aria-hidden="true"><span></span></div>
 <div class="scrim"></div>
 <aside class="panel" id="sidebar">
-  <div class="brand"><img class="portal-sidebar-logo" src="../logo/image/icons/converted.png" alt="CELTECH logo"><div><b>CELTECH OSSA</b><small>Principal Review Center</small></div></div>
+  <div class="brand"><img class="brand-logo" src="../logo/image/icons/converted.png" alt="Central Luzon College of Science and Technology logo"><div><b>CELTECH OSSA</b><small>Principal Review Center</small></div></div>
   <nav aria-label="Principal menu">
     <a href="#approval" data-go="approval" aria-current="false">OSSA Request</a>
     <a href="#announcements" data-go="announcements" aria-current="page">Announcement Reviews</a>
