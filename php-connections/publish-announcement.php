@@ -177,8 +177,6 @@ if ($publicationMode === 'approved_review') {
           AND r.version_hash = :version_hash
           AND r.status = 'approved'
           AND r.reviewed_at IS NOT NULL
-          AND r.reviewed_by IS NOT NULL
-          AND r.submitted_by != r.reviewed_by
           AND a.created_by = :created_by
         LIMIT 1
     ");

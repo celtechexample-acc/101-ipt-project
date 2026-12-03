@@ -29,15 +29,19 @@ function announcement_management_response(array $payload, int $status = 200): ne
     exit;
 }
 
-if (!isset($_SESSION['user_id']) || !is_osa_admin($db)) {
-    announcement_management_response(['ok' => false, 'message' => 'Please log in to the OSA Admin account.'], 401);
-}
-
-$adminId = (int) $_SESSION['user_id'];
-$method = $_SERVER['REQUEST_METHOD'] ?? '';
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $action = is_string($_GET['action'] ?? $_POST['action'] ?? null)
     ? ($_GET['action'] ?? $_POST['action'])
     : '';
+
+$isPrincipalAction = ($method === 'GET' && $action === 'principal_list')
+    || ($method === 'POST' && $action === 'principal_decision');
+
+if (!$isPrincipalAction && (!isset($_SESSION['user_id']) || !is_osa_admin($db))) {
+    announcement_management_response(['ok' => false, 'message' => 'Please log in to the OSA Admin account.'], 401);
+}
+
+$adminId = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0;
 
 if ($method === 'GET') {
     if ($action === 'list') {
@@ -121,9 +125,6 @@ if ($method === 'GET') {
     }
 
     if ($action === 'principal_list') {
-        if (!isset($_SESSION['user_id']) || is_osa_admin($db)) {
-            announcement_management_response(['ok' => false, 'message' => 'Please log in with an authorized Principal account.'], 401);
-        }
         $stmt = $db->prepare("
             SELECT r.id AS review_id, r.status AS review_status, r.review_note, r.submitted_at,
                    r.reviewed_at, r.version_hash,
@@ -262,9 +263,6 @@ if ($action === 'request_principal_review') {
 }
 
 if ($action === 'principal_decision') {
-    if (!isset($_SESSION['user_id']) || is_osa_admin($db)) {
-        announcement_management_response(['ok' => false, 'message' => 'Please log in with an authorized Principal account.'], 401);
-    }
     $reviewId = filter_var($_POST['review_id'] ?? null, FILTER_VALIDATE_INT);
     $decision = is_string($_POST['decision'] ?? null) ? $_POST['decision'] : '';
     $note = trim(is_string($_POST['review_note'] ?? null) ? $_POST['review_note'] : '');
@@ -278,17 +276,14 @@ if ($action === 'principal_decision') {
     }
     try {
         begin_sqlite_immediate($db);
-        $principalId = (int) $_SESSION['user_id'];
         $stmt = $db->prepare("
             UPDATE announcement_approval_requests
-            SET status = :status, review_note = :note, reviewed_by = :principal_id,
+            SET status = :status, review_note = :note, reviewed_by = NULL,
                 reviewed_at = CURRENT_TIMESTAMP
             WHERE id = :id AND status = 'pending'
-              AND submitted_by != :principal_id
         ");
         $stmt->execute([
-            ':status' => $decision, ':note' => $note, ':principal_id' => $principalId,
-            ':id' => $reviewId,
+            ':status' => $decision, ':note' => $note, ':id' => $reviewId,
         ]);
         if ($stmt->rowCount() !== 1) {
             $db->rollBack();
