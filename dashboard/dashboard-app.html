@@ -25,6 +25,7 @@
     
 
     <a href="#drafts" data-go="drafts">Drafts <span class="count"></span></a>
+    <a href="#approved-announcements" data-go="approved-announcements">Approved Announcements <span class="count" id="approvedAnnouncementNavCount"></span></a>
     <a href="#published" data-go="published">History</a>
     <a href="#requests" data-go="requests">Request <span class="count" id="requestNavCount"></span></a>
   </nav>
@@ -84,15 +85,23 @@
       <div class="empty box" id="deliveryDetails"><b>No announcement selected</b>Select a history row to see its delivery log.</div>
     </section>
 
-    <section class="panel" aria-labelledby="approvedAnnouncementsHeading">
-      <div class="sec-head"><div><h2 id="approvedAnnouncementsHeading">Approved Announcements</h2><p class="hint">Principal-approved versions are ready for OSA Admin review and publishing.</p></div></div>
-      <div class="scroll"><table><thead><tr><th>Title</th><th>Audience</th><th>Publish date</th><th>Approval status</th><th>Actions</th></tr></thead><tbody><tr><td colspan="5" class="empty"><b>No approved announcements</b>Principal-approved announcements will appear here.</td></tr></tbody></table></div>
-    </section>
   </div>
 
   <section class="view panel" id="v-drafts" hidden data-title="Drafts" data-sub="Saved announcements you can reopen, edit, publish, or delete.">
     <div class="sec-head"><h2>Saved drafts</h2></div>
     <div class="scroll"><table><thead><tr><th>Title</th><th>Audience</th><th>Last edited</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="view panel" id="v-approved-announcements" hidden data-title="Approved Announcements" data-sub="Principal-approved announcements ready for OSA Admin review and publishing.">
+    <div class="sec-head">
+      <div><h2>Approved Announcements</h2><p class="hint">Review the approved version, then publish it when ready. Changes require Principal review again.</p></div>
+      <button class="btn ghost sm" id="refreshApprovedAnnouncements" type="button">Refresh</button>
+    </div>
+    <p class="form-message" id="approvedAnnouncementsStatus" role="status" aria-live="polite" hidden></p>
+    <div class="scroll"><table>
+      <thead><tr><th>Title</th><th>Approval status</th><th>Publish date</th><th>Audience</th><th>Actions</th></tr></thead>
+      <tbody><tr><td colspan="5" class="empty"><b>Loading approved announcements</b>Checking Principal-approved announcement records.</td></tr></tbody>
+    </table></div>
   </section>
 
   <section class="view panel" id="v-published" hidden data-title="Announcement history" data-sub="Publishing status and per-recipient delivery results.">
@@ -251,6 +260,7 @@
     $('#pageTitle').textContent = v.dataset.title;
     $('#pageSub').textContent = v.dataset.sub;
     setNav(false); window.scrollTo(0, 0);
+    if (!first && id === 'approved-announcements') refreshAnnouncements();
   }
 
   var navigationTimer;
@@ -436,8 +446,14 @@
 
   var announcements = [];
   var announcementStatusFilter = 'all';
+  var approvedBaseline = null;
+  var principalReviewRequired = false;
   function isApprovedAnnouncement(item) {
     return item.review_status === 'approved';
+  }
+
+  function isAwaitingPublication(item) {
+    return item.status === 'draft' && isApprovedAnnouncement(item);
   }
 
   function announcementStatusLabel(item) {
@@ -469,16 +485,17 @@
     var dashboardBody = $('#v-dashboard table tbody');
     var draftBody = $('#v-drafts table tbody');
     var historyBody = $('#v-published table tbody');
-    var approvedBody = $('#approvedAnnouncementsHeading').closest('section').querySelector('tbody');
+    var approvedBody = $('#v-approved-announcements table tbody');
     [dashboardBody, draftBody, historyBody, approvedBody].forEach(function (tbody) { tbody.replaceChildren(); });
     if (!announcements.length) {
       emptyTableRow(dashboardBody, 8, 'No announcements yet', 'Create one to notify eligible students.');
       emptyTableRow(historyBody, 8, 'No announcement history', 'Published announcements and delivery results will appear here.');
     }
     if (!drafts.length) emptyTableRow(draftBody, 4, 'No drafts', 'Saved drafts will appear here.');
-    var approvedAnnouncements = announcements.filter(isApprovedAnnouncement);
+    var approvedAnnouncements = announcements.filter(isAwaitingPublication);
+    $('#approvedAnnouncementNavCount').textContent = approvedAnnouncements.length ? String(approvedAnnouncements.length) : '';
     if (!approvedAnnouncements.length) {
-      emptyTableRow(approvedBody, 5, 'No approved announcements', 'Principal-approved announcements will appear here.');
+      emptyTableRow(approvedBody, 5, 'No approved announcements', 'Principal-approved announcements awaiting publication will appear here.');
     }
 
     announcements.forEach(function (item) {
@@ -499,10 +516,9 @@
           {label:'Edit draft', action:'edit'},
           {label:'Delete draft', action:'delete'}
         ], item.id);
-      } else if (isApprovedAnnouncement(item)) {
+      } else if (isAwaitingPublication(item)) {
         addActionMenu(dashboardActions, [
           {label:'Open approved announcement', action:'edit'},
-          {label:'Delivery details', action:'details'}
         ], item.id);
       } else {
         addActionMenu(dashboardActions, [
@@ -511,16 +527,15 @@
       }
       if (announcements.indexOf(item) < 10) dashboardBody.appendChild(dashboardRow);
 
-      if (isApprovedAnnouncement(item)) {
+      if (isAwaitingPublication(item)) {
         var approvedRow = document.createElement('tr');
         addCell(approvedRow, item.title);
-        addCell(approvedRow, audience);
-        addCell(approvedRow, item.publish_date || '—');
         addCell(approvedRow, 'Approved – Ready to Publish');
+        addCell(approvedRow, item.publish_date || '—');
+        addCell(approvedRow, audience);
         var approvedActions = addCell(approvedRow, '');
         addActionMenu(approvedActions, [
-          {label:'Open approved announcement', action:'edit'},
-          {label:'Delivery details', action:'details'}
+          {label:'Open / Review / Edit', action:'edit'}
         ], item.id);
         approvedBody.appendChild(approvedRow);
       }
@@ -577,14 +592,18 @@
 
   async function refreshAnnouncements() {
     var status = $('#dashboardStatus');
+    var approvedStatus = $('#approvedAnnouncementsStatus');
     try {
       var result = await requestJson('../php-connections/announcement-management.php?action=list');
       announcements = result.announcements;
       renderAnnouncementLists();
       status.hidden = true;
+      approvedStatus.hidden = true;
     } catch (error) {
       status.textContent = error.message;
       status.hidden = false;
+      approvedStatus.textContent = error.message;
+      approvedStatus.hidden = false;
     }
   }
 
@@ -634,30 +653,60 @@
     $('#announcementStatus').hidden = true;
     $('#announcementStatus').textContent = '';
     await window.announcementAudience.restore(announcement.audience_json);
-    try {
-      var reviewResult = await requestJson('../php-connections/announcement-management.php?action=review_status&id=' + encodeURIComponent(id));
-      var latestReview = reviewResult.reviews[0] || null;
-      $('#publicationMode').value = latestReview && latestReview.status === 'approved' ? 'approved_review' : 'direct';
-      if (latestReview) {
-        var reviewLabels = {
-          pending:'Pending Principal Review',
-          approved:'Approved – Ready to Publish',
-          changes_requested:'Changes Requested'
-        };
-        $('#announcementStatus').textContent = reviewLabels[latestReview.status] +
-          (latestReview.review_note ? ' — Principal Review Notes: ' + latestReview.review_note : '');
-        $('#announcementStatus').hidden = false;
-      }
-    } catch (_) {
-      $('#publicationMode').value = 'direct';
+    var reviewResult = await requestJson('../php-connections/announcement-management.php?action=review_status&id=' + encodeURIComponent(id));
+    var latestReview = reviewResult.reviews[0] || null;
+    principalReviewRequired = Boolean(latestReview && latestReview.status !== 'approved');
+    $('#publicationMode').value = latestReview && latestReview.status === 'approved' ? 'approved_review' : 'direct';
+    if (latestReview) {
+      var reviewLabels = {
+        pending:'Pending Principal Review',
+        approved:'Approved – Ready to Publish',
+        changes_requested:'Changes Requested'
+      };
+      $('#announcementStatus').textContent = reviewLabels[latestReview.status] +
+        (latestReview.review_note ? ' — Principal Review Notes: ' + latestReview.review_note : '');
+      $('#announcementStatus').hidden = false;
     }
+    approvedBaseline = latestReview && latestReview.status === 'approved'
+      ? {
+          title:announcement.title,
+          details:announcement.details,
+          date:announcement.publish_date || '',
+          audience:canonicalAudience(announcement.audience_json)
+        }
+      : null;
+    if (approvedBaseline) $('#ct').textContent = 'Review approved announcement';
     publishDate.required = false;
     setNav(false);
     dlg.showModal();
   }
 
+  function canonicalAudience(raw) {
+    var audience = JSON.parse(raw);
+    if (Array.isArray(audience.student_ids)) {
+      audience.student_ids = audience.student_ids.map(Number).sort(function (a, b) { return a - b; });
+    }
+    var normalized = {};
+    Object.keys(audience).sort().forEach(function (key) { normalized[key] = audience[key]; });
+    return JSON.stringify(normalized);
+  }
+
+  function approvedContentIsUnchanged() {
+    if (!approvedBaseline) return true;
+    try {
+      return $('#a-title').value.trim() === approvedBaseline.title
+        && $('#a-body').value.trim() === approvedBaseline.details
+        && publishDate.value === approvedBaseline.date
+        && canonicalAudience($('#audienceValue').value) === approvedBaseline.audience;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function openNewAnnouncement() {
     announcementForm.reset();
+    approvedBaseline = null;
+    principalReviewRequired = false;
     $('#announcementId').value = '';
     $('#publishRequestId').value = newPublishRequestId();
     publishDate.value = today;
@@ -756,6 +805,7 @@
     });
   });
 
+  $('#refreshApprovedAnnouncements').addEventListener('click', refreshAnnouncements);
   refreshAnnouncements();
 
   /* SQLite-backed Student Audience Builder. */
@@ -1185,12 +1235,10 @@
           return ids.indexOf(String(student.id)) !== -1 && student.eligible_for_announcement;
         });
         if (selectedStudents.length !== ids.length) {
-          restoredRecipientWarning = 'Some saved recipients were removed because their records are missing or ineligible.';
+          restoredRecipientWarning = 'Some saved recipients are missing or ineligible. Review and confirm the recipient selection before continuing.';
         }
-        audienceConfirmed = selectedStudents.length > 0;
-        audienceValue.value = restoreAllActive
-          ? JSON.stringify({mode:'all_active'})
-          : JSON.stringify({mode:'selective', student_ids:selectedStudents.map(function (student) { return Number(student.id); })});
+        audienceConfirmed = selectedStudents.length > 0 && !restoredRecipientWarning;
+        audienceValue.value = JSON.stringify(audience);
         renderSelected();
         if (restoredRecipientWarning) $('#audienceBuilderFeedback').textContent = restoredRecipientWarning;
         closeBuilder();
@@ -1385,8 +1433,26 @@
       var isReview = submitter.id === 'requestPrincipalReview';
       publishDate.required = isPublish || isReview;
       if (!this.reportValidity()) return;
+      if (approvedBaseline && !audienceValue.value && !isReview) {
+        announcementStatus.textContent = 'Confirm the recipients before saving or publishing this approved announcement.';
+        announcementStatus.hidden = false;
+        showDashboardToast(announcementStatus.textContent, 'error');
+        return;
+      }
       if ((isPublish || isReview) && (!audienceConfirmed || !audienceValue.value)) {
         announcementStatus.textContent = 'Please apply and confirm your recipient selection before continuing.';
+        announcementStatus.hidden = false;
+        showDashboardToast(announcementStatus.textContent, 'error');
+        return;
+      }
+      if (isPublish && principalReviewRequired) {
+        announcementStatus.textContent = 'This announcement is awaiting Principal review and cannot be published yet.';
+        announcementStatus.hidden = false;
+        showDashboardToast(announcementStatus.textContent, 'error');
+        return;
+      }
+      if (isPublish && approvedBaseline && !approvedContentIsUnchanged()) {
+        announcementStatus.textContent = 'This approved announcement has changed. Request Principal Review again before publishing.';
         announcementStatus.hidden = false;
         showDashboardToast(announcementStatus.textContent, 'error');
         return;
@@ -1419,6 +1485,8 @@
         if (result.announcement_id) $('#announcementId').value = result.announcement_id;
         await refreshAnnouncements();
         if (isPublish) {
+          principalReviewRequired = false;
+          approvedBaseline = null;
           announcementStatus.textContent = 'Announcement published. Emails sent: ' + result.sent_count +
             '; failed: ' + result.failed_count + '; skipped: ' + result.excluded_count + '.';
           if (result.message) announcementStatus.textContent += ' ' + result.message;
@@ -1430,6 +1498,8 @@
           dlg.close();
         } else if (isReview) {
           $('#publicationMode').value = 'approved_review';
+          approvedBaseline = null;
+          principalReviewRequired = true;
           announcementStatus.textContent = 'Pending Principal Review. No emails have been sent.';
           showDashboardToast(announcementStatus.textContent, 'success');
         } else {
