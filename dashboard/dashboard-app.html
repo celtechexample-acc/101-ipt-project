@@ -171,6 +171,26 @@
   <div class="request-detail-actions" id="adminRequestDetailActions"></div>
 </article></dialog>
 
+<dialog class="announcement-view-dialog" id="announcementViewDialog" aria-labelledby="announcementViewHeading">
+  <div class="dlg-h">
+    <div><h2 id="announcementViewHeading">Announcement Details</h2><p>The saved content and publishing record for this announcement.</p></div>
+    <button class="x" type="button" data-close-announcement-view aria-label="Close announcement details">&times;</button>
+  </div>
+  <div class="dlg-b announcement-view-body" id="announcementViewBody" aria-busy="false">
+    <dl class="announcement-view-meta">
+      <div><dt>Announcement Title</dt><dd id="announcementViewTitle"></dd></div>
+      <div><dt>Selected Audience</dt><dd id="announcementViewAudience"></dd></div>
+      <div><dt>Publication Date and Time</dt><dd id="announcementViewPublishedAt"></dd></div>
+      <div><dt>Current Status</dt><dd id="announcementViewStatus"></dd></div>
+    </dl>
+    <section class="announcement-view-message-section" aria-labelledby="announcementViewMessageHeading">
+      <h3 id="announcementViewMessageHeading">Announcement Message</h3>
+      <div class="announcement-view-message" id="announcementViewMessage"></div>
+    </section>
+  </div>
+  <div class="dlg-f"><button class="btn ghost" type="button" data-close-announcement-view>Close</button></div>
+</dialog>
+
 <!-- ============ MODAL: CREATE ANNOUNCEMENT ============ -->
 <dialog id="create" aria-labelledby="ct">
   <form method="post" action="#" id="announcementForm">
@@ -456,7 +476,8 @@
         item.dataset.announcementId = id;
         if (action.recordId) item.dataset.recordId = action.recordId;
         item.innerHTML = '<span class="announcement-action-icon" aria-hidden="true">' +
-          (action.action === 'edit' ? '✎' : action.action.indexOf('trash') === 0 || action.action === 'delete' ? '🗑' : '⊙') +
+          (action.action === 'edit' ? '✎' : action.action === 'view_announcement' ? '▤' :
+            action.action.indexOf('trash') === 0 || action.action === 'delete' ? '🗑' : '⊙') +
           '</span><span>' + action.label + '</span>';
         menu.appendChild(item);
       });
@@ -597,7 +618,11 @@
           {label:'Move announcement to Trash', action:'trash_announcement'}
         ], item.id);
       } else if (!isPendingAnnouncement(item)) {
-        var historyActions = [{label:'Delivery details', action:'details'}, {label:'Move announcement to Trash', action:'trash_announcement'}];
+        var historyActions = [
+          {label:'View Announcement', action:'view_announcement'},
+          {label:'Delivery details', action:'details'},
+          {label:'Move announcement to Trash', action:'trash_announcement'}
+        ];
         if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
           historyActions.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
         }
@@ -673,6 +698,7 @@
           addCell(draftHistoryRow, recipientCount);
           var draftHistoryActions = addCell(draftHistoryRow, '');
           var draftHistoryMenu = [
+            {label:'View Announcement', action:'view_announcement'},
             {label:'Edit draft', action:'edit'},
             {label:'Move announcement to Trash', action:'delete'}
           ];
@@ -693,7 +719,7 @@
         addCell(historyRow, item.failed_count);
         addCell(historyRow, recipientCount);
         var historyActions = addCell(historyRow, '');
-        var itemActions = [];
+        var itemActions = [{label:'View Announcement', action:'view_announcement'}];
         if (!isPendingAnnouncement(item)) itemActions.push({label:'Delivery details', action:'details'});
         itemActions.push({label:'Move announcement to Trash', action:'trash_announcement'});
         if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
@@ -965,6 +991,42 @@
     }
   }
 
+  async function showAnnouncementMessage(id) {
+    var dialog = $('#announcementViewDialog');
+    if (dialog.open) return;
+    var body = $('#announcementViewBody');
+    body.setAttribute('aria-busy', 'true');
+    $('#announcementViewTitle').textContent = 'Loading announcement...';
+    $('#announcementViewAudience').textContent = '';
+    $('#announcementViewPublishedAt').textContent = '';
+    $('#announcementViewStatus').textContent = '';
+    $('#announcementViewMessage').textContent = 'Loading the saved announcement message...';
+    dialog.showModal();
+    beginFetch();
+    try {
+      var result = await requestJson('../php-connections/announcement-management.php?action=details&id=' + encodeURIComponent(id));
+      var announcement = result.announcement;
+      $('#announcementViewTitle').textContent = announcement.title;
+      $('#announcementViewAudience').textContent = getAudienceLabel(announcement.audience_json);
+      $('#announcementViewPublishedAt').textContent = announcement.published_at
+        || (announcement.publish_date ? announcement.publish_date + ' (time not recorded)' : 'Not published');
+      $('#announcementViewStatus').textContent = announcement.status
+        .replaceAll('_', ' ')
+        .replace(/\b\w/g, function (letter) { return letter.toUpperCase(); });
+      $('#announcementViewMessage').textContent = announcement.details;
+    } catch (error) {
+      $('#announcementViewTitle').textContent = 'Announcement could not be loaded';
+      $('#announcementViewMessage').textContent = error.message;
+    } finally {
+      body.setAttribute('aria-busy', 'false');
+      endFetch();
+    }
+  }
+
+  $$('[data-close-announcement-view]').forEach(function (button) {
+    button.addEventListener('click', function () { $('#announcementViewDialog').close(); });
+  });
+
   async function openDraft(id) {
     var status = $('#dashboardStatus');
     status.textContent = 'Loading announcement details...';
@@ -1158,7 +1220,9 @@
     closeAnnouncementMenu(false);
     if (previousTrigger) previousTrigger.setAttribute('aria-expanded', 'false');
     var id = button.dataset.announcementId;
-    if (button.dataset.announcementAction === 'details') {
+    if (button.dataset.announcementAction === 'view_announcement') {
+      await showAnnouncementMessage(id);
+    } else if (button.dataset.announcementAction === 'details') {
       showAnnouncementDetails(id);
       if (location.hash !== '#dashboard') location.hash = '#dashboard';
     } else if (button.dataset.announcementAction === 'edit') {
