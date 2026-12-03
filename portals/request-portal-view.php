@@ -48,7 +48,6 @@ $portalRoleHtml = htmlspecialchars($portalRole, ENT_QUOTES, 'UTF-8');
       </div>
       <div class="fld"><label for="requestTitle">Request Title</label><input id="requestTitle" name="title" type="text" maxlength="200" required></div>
       <div class="fld"><label for="requestMessage">Request Message</label><textarea id="requestMessage" name="message" maxlength="20000" required></textarea></div>
-      <p class="form-message request-status" id="requestStatus" role="status" aria-live="polite" hidden></p>
       <div class="form-actions"><button class="btn green" type="submit" id="submitRequest">Submit Request</button></div>
     </form>
     <section class="panel" aria-labelledby="myRequestsHeading">
@@ -62,6 +61,7 @@ $portalRoleHtml = htmlspecialchars($portalRole, ENT_QUOTES, 'UTF-8');
   <dl class="request-detail-grid" id="requestDetailFields"></dl><div class="request-message" id="requestDetailMessage"></div>
   <div class="request-detail-actions"><button class="btn ghost" type="button" data-close-detail>Close</button></div>
 </article></dialog>
+  <script src="../js-folder/celtech-feedback.js" defer></script>
 <script src="../js-folder/request-portal.js" defer></script>
 </body>
 </html>

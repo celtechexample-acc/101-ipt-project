@@ -28,6 +28,7 @@
     <a href="#approved-announcements" data-go="approved-announcements">Approved Announcements <span class="count" id="approvedAnnouncementNavCount"></span></a>
     <a href="#published" data-go="published">History</a>
     <a href="#requests" data-go="requests">Request <span class="count" id="requestNavCount"></span></a>
+    <a href="#trash" data-go="trash">Trash Bin</a>
   </nav>
 
   <div class="spacer"></div>
@@ -120,6 +121,28 @@
     <div class="scroll"><table><thead><tr><th>Title</th><th>Audience</th><th>Date</th><th>Status</th><th>Sent</th><th>Failed</th><th>Recipients</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
   </section>
 
+  <section class="view panel" id="v-trash" hidden data-title="Trash Bin" data-sub="Restore or permanently remove records moved out of active workflows.">
+    <div class="sec-head"><div><h2>Trash Bin</h2><p class="hint">Only completed requests can be trashed. Pending work remains available to the active workflow.</p></div><button class="btn ghost sm" id="refreshTrash" type="button">Refresh</button></div>
+    <div class="trash-category-tabs" role="tablist" aria-label="Trash Bin categories">
+      <button type="button" role="tab" data-trash-category="announcements" aria-selected="true">Announcements</button>
+      <button type="button" role="tab" data-trash-category="principal_reviews" aria-selected="false">Principal Reviews</button>
+      <button type="button" role="tab" data-trash-category="teacher_requests" aria-selected="false">Teacher Requests</button>
+      <button type="button" role="tab" data-trash-category="officer_requests" aria-selected="false">Officer Requests</button>
+    </div>
+    <div class="trash-toolbar">
+      <label for="trashSearch">Search deleted records</label>
+      <input type="search" id="trashSearch" placeholder="Search title, status, or requester">
+      <div>
+        <button class="btn ghost sm" type="button" id="restoreTrashSelected" disabled>Restore Selected</button>
+        <button class="btn danger sm" type="button" id="deleteTrashSelected" disabled>Permanently Delete Selected</button>
+      </div>
+    </div>
+    <div class="scroll"><table class="trash-table">
+      <thead><tr><th><input type="checkbox" id="selectAllTrash" aria-label="Select all trashed records"></th><th>Title</th><th>Record date</th><th>Deleted</th><th>Previous status</th><th>Actions</th></tr></thead>
+      <tbody id="trashRows"><tr><td colspan="6" class="empty">Loading Trash Bin...</td></tr></tbody>
+    </table></div>
+  </section>
+
   <section class="view panel portal-content" id="v-requests" hidden data-title="Requests" data-sub="Review Teacher and Officer requests and route selected items for approval.">
     <div class="sec-head"><div><h2>Request Management</h2><p class="hint">Review requests submitted by Teachers and Officers.</p></div><button class="btn ghost sm" id="refreshAdminRequests" type="button">Refresh</button></div>
     <div class="request-tabs" role="group" aria-label="Filter by requester role">
@@ -128,7 +151,6 @@
       <button type="button" data-request-role="Officer" aria-pressed="false">Officer Requests</button>
     </div>
     <div class="two request-filter-row"><div class="fld"><label for="requestStatusFilter">Request status</label><select id="requestStatusFilter"><option value="All">All statuses</option><option value="pending">Pending</option><option value="for_principal_approval">For Principal Approval</option><option value="approved">Approved</option><option value="denied">Denied</option></select></div></div>
-    <p class="form-message" id="requestPageStatus" role="status" aria-live="polite" hidden></p>
     <div class="request-list" id="adminRequests" aria-live="polite"><div class="empty box"><b>Loading requests</b>Request records will appear here.</div></div>
   </section>
 </main>
@@ -226,7 +248,6 @@
       <button class="btn green" type="submit" value="submit" id="go" aria-disabled="true">Publish Now</button>
     </div>
   </form>
-  <div class="toast" id="announcementModalToast" role="alert" aria-live="assertive" hidden></div>
 </dialog>
 <dialog id="reviewSubmittedDialog" class="review-submitted-dialog" aria-labelledby="reviewSubmittedTitle">
   <div class="dlg-h">
@@ -244,8 +265,7 @@
     <p id="sendingMessage">Your announcement is currently being processed and emails are being delivered to the selected recipients.</p>
   </div>
 </div>
-<div class="toast" id="dashboardToast" role="status" aria-live="polite" hidden></div>
-
+<script src="../js-folder/celtech-feedback.js"></script>
 <script>
 (function () {
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -280,6 +300,7 @@
     $('#pageSub').textContent = v.dataset.sub;
     setNav(false); window.scrollTo(0, 0);
     if (!first && id === 'approved-announcements') refreshAnnouncements();
+    if (!first && id === 'trash') refreshTrash();
   }
 
   var navigationTimer;
@@ -422,8 +443,9 @@
         item.setAttribute('role', 'menuitem');
         item.dataset.announcementAction = action.action;
         item.dataset.announcementId = id;
+        if (action.recordId) item.dataset.recordId = action.recordId;
         item.innerHTML = '<span class="announcement-action-icon" aria-hidden="true">' +
-          (action.action === 'edit' ? '✎' : action.action === 'delete' ? '🗑' : '⊙') +
+          (action.action === 'edit' ? '✎' : action.action.indexOf('trash') === 0 || action.action === 'delete' ? '🗑' : '⊙') +
           '</span><span>' + action.label + '</span>';
         menu.appendChild(item);
       });
@@ -543,16 +565,24 @@
       if (isDraftAnnouncement(item)) {
         addActionMenu(dashboardActions, [
           {label:'Edit draft', action:'edit'},
-          {label:'Delete draft', action:'delete'}
+          {label:'Move announcement to Trash', action:'delete'}
         ], item.id);
       } else if (isAwaitingPublication(item)) {
+        var approvedActions = [{label:'Open approved announcement', action:'edit'}, {label:'Move announcement to Trash', action:'trash_announcement'}];
+        if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
+          approvedActions.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
+        }
+        addActionMenu(dashboardActions, approvedActions, item.id);
+      } else if (isPendingAnnouncement(item)) {
         addActionMenu(dashboardActions, [
-          {label:'Open approved announcement', action:'edit'},
+          {label:'Move announcement to Trash', action:'trash_announcement'}
         ], item.id);
       } else if (!isPendingAnnouncement(item)) {
-        addActionMenu(dashboardActions, [
-          {label:'Delivery details', action:'details'}
-        ], item.id);
+        var historyActions = [{label:'Delivery details', action:'details'}, {label:'Move announcement to Trash', action:'trash_announcement'}];
+        if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
+          historyActions.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
+        }
+        addActionMenu(dashboardActions, historyActions, item.id);
       }
       if (announcements.indexOf(item) < 10) dashboardBody.appendChild(dashboardRow);
 
@@ -563,9 +593,14 @@
         addCell(approvedRow, item.publish_date || '—');
         addCell(approvedRow, audience);
         var approvedActions = addCell(approvedRow, '');
-        addActionMenu(approvedActions, [
-          {label:'Open / Review / Edit', action:'edit'}
-        ], item.id);
+        var approvedMenu = [
+          {label:'Open / Review / Edit', action:'edit'},
+          {label:'Move announcement to Trash', action:'trash_announcement'}
+        ];
+        if (item.review_id && !item.review_trashed) {
+          approvedMenu.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
+        }
+        addActionMenu(approvedActions, approvedMenu, item.id);
         approvedBody.appendChild(approvedRow);
       }
 
@@ -575,10 +610,14 @@
         addCell(draftRow, audience);
         addCell(draftRow, item.updated_at);
         var draftActions = addCell(draftRow, '');
-        addActionMenu(draftActions, [
+        var draftMenu = [
           {label:'Edit draft', action:'edit'},
-          {label:'Delete draft', action:'delete'}
-        ], item.id);
+          {label:'Move announcement to Trash', action:'delete'}
+        ];
+        if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
+          draftMenu.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
+        }
+        addActionMenu(draftActions, draftMenu, item.id);
         draftBody.appendChild(draftRow);
         if (matchesAnnouncementFilter(item)) {
           var draftHistoryRow = document.createElement('tr');
@@ -590,10 +629,14 @@
           addCell(draftHistoryRow, item.failed_count || 0);
           addCell(draftHistoryRow, recipientCount);
           var draftHistoryActions = addCell(draftHistoryRow, '');
-          addActionMenu(draftHistoryActions, [
+          var draftHistoryMenu = [
             {label:'Edit draft', action:'edit'},
-            {label:'Delete draft', action:'delete'}
-          ], item.id);
+            {label:'Move announcement to Trash', action:'delete'}
+          ];
+          if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
+            draftHistoryMenu.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
+          }
+          addActionMenu(draftHistoryActions, draftHistoryMenu, item.id);
           historyBody.appendChild(draftHistoryRow);
         }
       } else if (item.status !== 'draft' || isApprovedAnnouncement(item) || isPendingAnnouncement(item)) {
@@ -607,11 +650,13 @@
         addCell(historyRow, item.failed_count);
         addCell(historyRow, recipientCount);
         var historyActions = addCell(historyRow, '');
-        if (!isPendingAnnouncement(item)) {
-          addActionMenu(historyActions, [
-            {label:'Delivery details', action:'details'}
-          ], item.id);
+        var itemActions = [];
+        if (!isPendingAnnouncement(item)) itemActions.push({label:'Delivery details', action:'details'});
+        itemActions.push({label:'Move announcement to Trash', action:'trash_announcement'});
+        if (item.review_id && item.review_status !== 'pending' && !item.review_trashed) {
+          itemActions.push({label:'Move Principal review to Trash', action:'trash_review', recordId:item.review_id});
         }
+        addActionMenu(historyActions, itemActions, item.id);
         historyBody.appendChild(historyRow);
       }
     });
@@ -669,6 +714,176 @@
       endFetch();
     }
   }
+
+  var activeTrashCategory = 'announcements';
+  var currentTrashItems = [];
+
+  function renderTrashItems() {
+    var rows = $('#trashRows');
+    var query = $('#trashSearch').value.trim().toLowerCase();
+    var filtered = currentTrashItems.filter(function (item) {
+      return !query || [item.title, item.previous_status, item.requester_name, item.requester_email]
+        .some(function (value) { return String(value || '').toLowerCase().indexOf(query) !== -1; });
+    });
+    rows.replaceChildren();
+    if (!filtered.length) {
+      var empty = document.createElement('tr');
+      var cell = document.createElement('td');
+      cell.colSpan = 6;
+      cell.className = 'empty';
+      cell.textContent = currentTrashItems.length ? 'No trashed records match your search.' : 'This Trash Bin category is empty.';
+      empty.appendChild(cell);
+      rows.appendChild(empty);
+    }
+    filtered.forEach(function (item) {
+      var row = document.createElement('tr');
+      var selectCell = document.createElement('td');
+      var checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'trash-record-select';
+      checkbox.value = String(item.id);
+      checkbox.setAttribute('aria-label', 'Select ' + item.title);
+      selectCell.appendChild(checkbox);
+      row.appendChild(selectCell);
+      [item.title, item.record_date || '—', item.deleted_at || '—', item.previous_status || '—'].forEach(function (value) {
+        var cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+      var actions = document.createElement('td');
+      var restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'btn ghost sm';
+      restore.textContent = 'Restore';
+      restore.dataset.trashAction = 'restore';
+      restore.dataset.recordId = String(item.id);
+      var permanent = document.createElement('button');
+      permanent.type = 'button';
+      permanent.className = 'btn ghost sm trash-permanent';
+      permanent.textContent = 'Permanent Delete';
+      permanent.dataset.trashAction = 'permanent_delete';
+      permanent.dataset.recordId = String(item.id);
+      actions.append(restore, permanent);
+      row.appendChild(actions);
+      rows.appendChild(row);
+    });
+    updateTrashSelection();
+    $('#selectAllTrash').checked = false;
+  }
+
+  async function refreshTrash() {
+    var rows = $('#trashRows');
+    rows.innerHTML = '<tr><td colspan="6" class="empty loading-message">Loading Trash Bin...</td></tr>';
+    beginFetch();
+    try {
+      var result = await requestJson('../php-connections/trash-management.php?action=list&category=' + encodeURIComponent(activeTrashCategory));
+      currentTrashItems = result.items;
+      renderTrashItems();
+    } catch (error) {
+      currentTrashItems = [];
+      var errorRow = document.createElement('tr');
+      var errorCell = document.createElement('td');
+      errorCell.colSpan = 6;
+      errorCell.className = 'empty';
+      errorCell.setAttribute('role', 'alert');
+      errorCell.textContent = error.message;
+      errorRow.appendChild(errorCell);
+      rows.replaceChildren(errorRow);
+    } finally {
+      endFetch();
+    }
+  }
+
+  function updateTrashSelection() {
+    var selected = $$('.trash-record-select:checked', $('#trashRows'));
+    $('#restoreTrashSelected').disabled = selected.length === 0;
+    $('#deleteTrashSelected').disabled = selected.length === 0;
+  }
+
+  async function runTrashAction(action, ids, button) {
+    if (!ids.length || (button && button.disabled)) return;
+    var confirmed = true;
+    if (action === 'permanent_delete') {
+      confirmed = await CeltechFeedback.confirm({
+        title:'Permanently delete selected records?',
+        message:'Permanently delete ' + ids.length + ' selected record(s)? This action cannot be undone. Audit snapshots will be retained.',
+        confirmText:'Permanently Delete',
+        variant:'danger'
+      });
+    } else if (action === 'restore') {
+      confirmed = await CeltechFeedback.confirm({
+        title:'Restore selected records?',
+        message:'Restore ' + ids.length + ' selected record(s) to their original module? Their saved status and workflow history will be preserved.',
+        confirmText:'Restore'
+      });
+    }
+    if (!confirmed) return;
+    var controls = $$('button', $('#v-trash'));
+    controls.forEach(function (control) { control.disabled = true; });
+    if (button) button.setAttribute('aria-busy', 'true');
+    var data = new FormData();
+    data.set('csrf_token', $('input[name="csrf_token"]', announcementForm).value);
+    data.set('action', action);
+    data.set('category', activeTrashCategory);
+    data.set('ids', JSON.stringify(ids));
+    if (action === 'permanent_delete') data.set('confirmed', '1');
+    beginFetch();
+    var loadingNotice = CeltechFeedback.loading(
+      action === 'restore' ? 'Restoring selected records...' : 'Permanently deleting selected records...',
+      'trash-action'
+    );
+    try {
+      var result = await requestJson('../php-connections/trash-management.php', {method:'POST', body:data});
+      await refreshTrash();
+      if (activeTrashCategory === 'announcements' || activeTrashCategory === 'principal_reviews') {
+        await refreshAnnouncements();
+      } else {
+        document.dispatchEvent(new CustomEvent('osa-requests-changed'));
+      }
+      loadingNotice.dismiss();
+      CeltechFeedback.notify({type:'success', message:result.message});
+    } catch (error) {
+      loadingNotice.dismiss();
+      CeltechFeedback.notify({type:'error', message:error.message, persistent:true});
+    } finally {
+      loadingNotice.dismiss();
+      endFetch();
+      controls.forEach(function (control) { control.disabled = false; });
+      if (button) button.removeAttribute('aria-busy');
+      updateTrashSelection();
+    }
+  }
+
+  $$('.trash-category-tabs [data-trash-category]').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      activeTrashCategory = tab.dataset.trashCategory;
+      $$('.trash-category-tabs [data-trash-category]').forEach(function (item) {
+        item.setAttribute('aria-selected', String(item === tab));
+      });
+      $('#trashSearch').value = '';
+      refreshTrash();
+    });
+  });
+  $('#refreshTrash').addEventListener('click', refreshTrash);
+  $('#trashSearch').addEventListener('input', renderTrashItems);
+  $('#selectAllTrash').addEventListener('change', function () {
+    $$('.trash-record-select', $('#trashRows')).forEach(function (checkbox) { checkbox.checked = this.checked; }, this);
+    updateTrashSelection();
+  });
+  $('#trashRows').addEventListener('change', function (event) {
+    if (event.target.matches('.trash-record-select')) updateTrashSelection();
+  });
+  $('#trashRows').addEventListener('click', function (event) {
+    var button = event.target.closest('[data-trash-action]');
+    if (!button) return;
+    runTrashAction(button.dataset.trashAction, [button.dataset.recordId], button);
+  });
+  $('#restoreTrashSelected').addEventListener('click', function () {
+    runTrashAction('restore', $$('.trash-record-select:checked', $('#trashRows')).map(function (item) { return item.value; }), this);
+  });
+  $('#deleteTrashSelected').addEventListener('click', function () {
+    runTrashAction('permanent_delete', $$('.trash-record-select:checked', $('#trashRows')).map(function (item) { return item.value; }), this);
+  });
 
   async function showAnnouncementDetails(id) {
     var panel = $('#deliveryDetails');
@@ -847,24 +1062,31 @@
     } else if (button.dataset.announcementAction === 'edit') {
       try { await openDraft(id); }
       catch (error) {
-        var status = $('#dashboardStatus');
-        status.textContent = error.message;
-        status.hidden = false;
+        showDashboardToast(error.message, 'error');
       }
-    } else if (button.dataset.announcementAction === 'delete') {
-      if (!window.confirm('Delete this saved draft? This cannot be undone.')) return;
+    } else if (['delete', 'trash_announcement', 'trash_review'].indexOf(button.dataset.announcementAction) !== -1) {
+      var isReviewTrash = button.dataset.announcementAction === 'trash_review';
+      var confirmed = await CeltechFeedback.confirm({
+        title:isReviewTrash ? 'Move Principal review to Trash?' : 'Move announcement to Trash?',
+        message:isReviewTrash
+          ? 'Move this completed Principal review to Trash Bin? The announcement will remain unchanged.'
+          : 'Move this announcement to Trash Bin? You can restore it later.',
+        confirmText:'Move to Trash',
+        variant:'warning'
+      });
+      if (!confirmed) return;
       button.disabled = true;
       var formData = new FormData();
       formData.set('csrf_token', $('input[name="csrf_token"]', announcementForm).value);
-      formData.set('action', 'delete_draft');
-      formData.set('announcement_id', id);
+      formData.set('action', 'trash');
+      formData.set('category', isReviewTrash ? 'principal_reviews' : 'announcements');
+      formData.set('ids', JSON.stringify([isReviewTrash ? button.dataset.recordId : id]));
       try {
-        await requestJson('../php-connections/announcement-management.php', {method:'POST', body:formData});
+        var result = await requestJson('../php-connections/trash-management.php', {method:'POST', body:formData});
         await refreshAnnouncements();
+        showDashboardToast(result.message, 'success');
       } catch (error) {
-        var deleteStatus = $('#dashboardStatus');
-        deleteStatus.textContent = error.message;
-        deleteStatus.hidden = false;
+        showDashboardToast(error.message, 'error');
         button.disabled = false;
       }
     }
@@ -1611,12 +1833,7 @@
     });
 
     function showDashboardToast(message, type) {
-      var toast = dlg.open ? $('#announcementModalToast') : $('#dashboardToast');
-      toast.textContent = message;
-      toast.className = 'toast toast-' + (type || 'success');
-      toast.hidden = false;
-      clearTimeout(toast.hideTimer);
-      toast.hideTimer = setTimeout(function () { toast.hidden = true; }, 7000);
+      CeltechFeedback.notify({type:type || 'success', message:message});
     }
 
     function showSendingOverlay(show) {
@@ -1659,6 +1876,25 @@
         return;
       }
 
+      if ((isPublish || isReview) && this.dataset.confirming) return;
+      if (isPublish || isReview) {
+        this.dataset.confirming = '1';
+        var actionConfirmed;
+        try {
+          actionConfirmed = await CeltechFeedback.confirm({
+            title:isPublish ? 'Publish this announcement now?' : 'Request Principal review?',
+            message:isPublish
+              ? 'Publish this announcement now? This action sends emails to the selected recipients and cannot be undone.'
+              : 'Submit this announcement to the Principal for review? No emails will be sent until OSA Admin explicitly publishes it.',
+            confirmText:isPublish ? 'Publish Now' : 'Request Review',
+            variant:isPublish ? 'warning' : 'info'
+          });
+        } finally {
+          delete this.dataset.confirming;
+        }
+        if (!actionConfirmed) return;
+      }
+
       var buttons = $$('button', this);
       this.dataset.busy = '1';
       buttons.forEach(function (button) {
@@ -1675,6 +1911,10 @@
       announcementStatus.hidden = false;
       var refreshAfterSubmit = false;
       var deliveryDetailsId = null;
+      var requestLoading = isPublish ? null : CeltechFeedback.loading(
+        isReview ? 'Submitting for Principal review...' : 'Saving announcement draft...',
+        'announcement-form-submit'
+      );
       try {
         if (isReview && !$('#announcementId').value) {
           $('#announcementId').value = newPublishRequestId();
@@ -1729,6 +1969,7 @@
           : error.message;
         showDashboardToast(announcementStatus.textContent, 'error');
       } finally {
+        if (requestLoading) requestLoading.dismiss();
         if (isPublish) showSendingOverlay(false);
         document.body.classList.remove('is-submitting');
         delete this.dataset.busy;

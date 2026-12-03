@@ -23,7 +23,7 @@ function request_management_rows(PDO $db, string $where, array $params = []): ar
     $stmt = $db->prepare("SELECT id, requester_name, requester_email, requester_role, audience, audience_details,
             title, message, status, principal_approval_requested_at, principal_decision,
             principal_decision_at, submitted_at, updated_at
-        FROM requests WHERE {$where} ORDER BY submitted_at DESC, id DESC LIMIT 500");
+        FROM requests WHERE deleted_at IS NULL AND ({$where}) ORDER BY submitted_at DESC, id DESC LIMIT 500");
     $stmt->execute($params);
     return $stmt->fetchAll();
 }
@@ -58,7 +58,7 @@ if ($method === 'GET') {
             request_management_response(['ok' => false, 'message' => 'Choose a valid requester filter.'], 422);
         }
         $counts = ['pending' => 0, 'for_principal_approval' => 0, 'approved' => 0, 'denied' => 0];
-        foreach ($db->query('SELECT status, COUNT(*) AS total FROM requests GROUP BY status') as $count) {
+        foreach ($db->query('SELECT status, COUNT(*) AS total FROM requests WHERE deleted_at IS NULL GROUP BY status') as $count) {
             $counts[$count['status']] = (int) $count['total'];
         }
         $where = $role === 'All' ? '1 = 1' : 'requester_role = :role';
@@ -165,7 +165,7 @@ try {
     if ($action === 'forward_principal') {
         $stmt = $db->prepare("UPDATE requests SET status = 'for_principal_approval',
                 principal_approval_requested_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-            WHERE id = :id AND status = 'pending'");
+            WHERE id = :id AND status = 'pending' AND deleted_at IS NULL");
         $stmt->execute([':id' => $requestId]);
         if ($stmt->rowCount() !== 1) {
             $db->rollBack();
@@ -183,7 +183,7 @@ try {
     $stmt = $db->prepare('UPDATE requests SET status = :decision, principal_decision = :decision,
             principal_decision_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE id = :id AND status = \'for_principal_approval\'
-          AND principal_approval_requested_at IS NOT NULL AND principal_decision IS NULL');
+          AND principal_approval_requested_at IS NOT NULL AND principal_decision IS NULL AND deleted_at IS NULL');
     $stmt->execute([':decision' => $decision, ':id' => $requestId]);
     if ($stmt->rowCount() !== 1) {
         $db->rollBack();

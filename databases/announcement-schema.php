@@ -47,8 +47,24 @@ function ensure_announcement_schema(PDO $db): void
                 UNIQUE (announcement_id, version_hash)
             )
         ");
+        $announcementColumns = $db->query('PRAGMA table_info(announcements)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('deleted_at', $announcementColumns, true)) {
+            $db->exec('ALTER TABLE announcements ADD COLUMN deleted_at TEXT');
+        }
+        if (!in_array('deleted_by', $announcementColumns, true)) {
+            $db->exec('ALTER TABLE announcements ADD COLUMN deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL');
+        }
+        $reviewColumns = $db->query('PRAGMA table_info(announcement_approval_requests)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('trashed_at', $reviewColumns, true)) {
+            $db->exec('ALTER TABLE announcement_approval_requests ADD COLUMN trashed_at TEXT');
+        }
+        if (!in_array('trashed_by', $reviewColumns, true)) {
+            $db->exec('ALTER TABLE announcement_approval_requests ADD COLUMN trashed_by INTEGER REFERENCES users(id) ON DELETE SET NULL');
+        }
         $db->exec('CREATE INDEX IF NOT EXISTS announcement_approval_status ON announcement_approval_requests(status, submitted_at DESC)');
         $db->exec('CREATE INDEX IF NOT EXISTS announcement_approval_announcement ON announcement_approval_requests(announcement_id, submitted_at DESC)');
+        $db->exec('CREATE INDEX IF NOT EXISTS announcements_deleted ON announcements(deleted_at, updated_at DESC)');
+        $db->exec('CREATE INDEX IF NOT EXISTS announcement_reviews_trashed ON announcement_approval_requests(trashed_at, submitted_at DESC)');
 
         $db->exec("
             CREATE TABLE IF NOT EXISTS announcement_recipients (

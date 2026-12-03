@@ -176,7 +176,7 @@ try {
     $existingRequest = $db->prepare('
         SELECT id, status, sent_count, failed_count, excluded_count
         FROM announcements
-        WHERE publish_request_id = :request_id
+        WHERE publish_request_id = :request_id AND deleted_at IS NULL
         LIMIT 1
     ');
     $existingRequest->execute([':request_id' => $requestId]);
@@ -242,7 +242,7 @@ try {
         $draftStmt = $db->prepare('
             SELECT 1
             FROM announcements
-            WHERE id = :id AND created_by = :created_by AND status = \'draft\'
+            WHERE id = :id AND created_by = :created_by AND status = \'draft\' AND deleted_at IS NULL
             LIMIT 1
         ');
         $draftStmt->execute([':id' => $announcementId, ':created_by' => $adminId]);
@@ -263,7 +263,7 @@ try {
                 excluded_count = :excluded_count,
                 published_at = NULL,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = :id AND created_by = :created_by AND status = \'draft\'
+            WHERE id = :id AND created_by = :created_by AND status = \'draft\' AND deleted_at IS NULL
         ');
         $stmt->execute([
             ':title' => $title,

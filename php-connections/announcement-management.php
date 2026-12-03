@@ -51,7 +51,7 @@ if ($method === 'GET') {
                        a.published_at, a.sent_count, a.failed_count, a.excluded_count,
                        (SELECT COUNT(*) FROM announcement_recipients r WHERE r.announcement_id = a.id) AS recipient_count
                 FROM announcements a
-                WHERE a.created_by = :created_by
+                WHERE a.created_by = :created_by AND a.deleted_at IS NULL
                 ORDER BY a.updated_at DESC, a.created_at DESC
                 LIMIT 500
             ');
@@ -69,7 +69,7 @@ if ($method === 'GET') {
 
                 $placeholders = implode(',', array_fill(0, count($indexById), '?'));
                 $reviews = $db->prepare("
-                    SELECT announcement_id, version_hash, status, review_note, submitted_at, reviewed_at
+                    SELECT id, announcement_id, version_hash, status, review_note, submitted_at, reviewed_at, trashed_at
                     FROM announcement_approval_requests
                     WHERE announcement_id IN ($placeholders)
                     ORDER BY submitted_at DESC, id DESC
@@ -96,6 +96,8 @@ if ($method === 'GET') {
                     );
                     if (hash_equals($currentVersion, $review['version_hash'])) {
                         $announcements[$index]['review_status'] = $review['status'];
+                        $announcements[$index]['review_id'] = (int) $review['id'];
+                        $announcements[$index]['review_trashed'] = $review['trashed_at'] !== null;
                         $announcements[$index]['review_note'] = $review['review_note'];
                         $announcements[$index]['review_submitted_at'] = $review['submitted_at'];
                         $announcements[$index]['reviewed_at'] = $review['reviewed_at'];
@@ -120,7 +122,7 @@ if ($method === 'GET') {
         $announcementStmt = $db->prepare("
             SELECT a.title, a.details, a.audience_json, a.publish_date
             FROM announcements a
-            WHERE a.id = :id AND a.created_by = :created_by
+            WHERE a.id = :id AND a.created_by = :created_by AND a.deleted_at IS NULL
             LIMIT 1
         ");
         $announcementStmt->execute([':id' => $id, ':created_by' => (int) $_SESSION['user_id']]);
@@ -145,7 +147,7 @@ if ($method === 'GET') {
             FROM announcement_approval_requests r
             LEFT JOIN users u ON u.id = r.reviewed_by
             JOIN announcements a ON a.id = r.announcement_id
-            WHERE r.announcement_id = :id AND a.created_by = :created_by
+            WHERE r.announcement_id = :id AND a.created_by = :created_by AND a.deleted_at IS NULL
               AND r.version_hash = :version_hash
             ORDER BY r.submitted_at DESC, r.id DESC
         ");
@@ -168,7 +170,7 @@ if ($method === 'GET') {
                 SELECT id, title, details, audience_json, publish_date, status, created_at, updated_at,
                        published_at, sent_count, failed_count, excluded_count
                 FROM announcements
-                WHERE id = :id AND created_by = :created_by
+                WHERE id = :id AND created_by = :created_by AND deleted_at IS NULL
                 LIMIT 1
             ');
             $stmt->execute([':id' => $id, ':created_by' => $adminId]);
@@ -205,6 +207,7 @@ if ($method === 'GET') {
             FROM announcement_approval_requests r
             JOIN announcements a ON a.id = r.announcement_id
             JOIN users u ON u.id = r.submitted_by
+            WHERE r.trashed_at IS NULL AND a.deleted_at IS NULL
             ORDER BY r.submitted_at DESC, r.id DESC
             LIMIT 500
         ");
@@ -265,7 +268,7 @@ if ($action === 'request_principal_review') {
 
     try {
         begin_sqlite_immediate($db);
-        $owner = $db->prepare('SELECT created_by FROM announcements WHERE id = :id');
+        $owner = $db->prepare('SELECT created_by FROM announcements WHERE id = :id AND deleted_at IS NULL');
         $owner->execute([':id' => $id]);
         $existingOwner = $owner->fetchColumn();
         if ($existingOwner === false) {
@@ -287,7 +290,7 @@ if ($action === 'request_principal_review') {
                 UPDATE announcements
                 SET title = :title, details = :details, audience_json = :audience_json,
                     publish_date = :date, status = 'draft', updated_at = CURRENT_TIMESTAMP
-                WHERE id = :id AND created_by = :created_by
+                WHERE id = :id AND created_by = :created_by AND deleted_at IS NULL
             ");
             $stmt->execute([
                 ':title' => $title, ':details' => $details,
@@ -357,6 +360,7 @@ if ($action === 'principal_decision') {
             SET status = :status, review_note = :note, reviewed_by = NULL,
                 reviewed_at = CURRENT_TIMESTAMP
             WHERE id = :id AND status = 'pending'
+              AND announcement_id IN (SELECT id FROM announcements WHERE deleted_at IS NULL)
         ");
         $stmt->execute([
             ':status' => $decision, ':note' => $note, ':id' => $reviewId,
@@ -480,7 +484,7 @@ if ($action === 'save_draft') {
                     audience_json = :audience_json,
                     publish_date = :publish_date,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = :id AND created_by = :created_by AND status = \'draft\'
+                WHERE id = :id AND created_by = :created_by AND status = \'draft\' AND deleted_at IS NULL
             ');
             $stmt->execute([
                 ':title' => $title,
@@ -513,11 +517,12 @@ if ($action === 'delete_draft') {
     }
 
     try {
-        $stmt = $db->prepare('
-            DELETE FROM announcements
-            WHERE id = :id AND created_by = :created_by AND status = \'draft\'
-        ');
-        $stmt->execute([':id' => $id, ':created_by' => $adminId]);
+        $stmt = $db->prepare("
+            UPDATE announcements
+            SET deleted_at = CURRENT_TIMESTAMP, deleted_by = :deleted_by, updated_at = CURRENT_TIMESTAMP
+            WHERE id = :id AND created_by = :created_by AND status = 'draft' AND deleted_at IS NULL
+        ");
+        $stmt->execute([':deleted_by' => $adminId, ':id' => $id, ':created_by' => $adminId]);
         if ($stmt->rowCount() !== 1) {
             announcement_management_response(['ok' => false, 'message' => 'This draft no longer exists or cannot be deleted. Refresh the draft list.'], 409);
         }
@@ -525,7 +530,7 @@ if ($action === 'delete_draft') {
         error_log('Announcement draft deletion failed: ' . $error->getMessage());
         announcement_management_response(['ok' => false, 'message' => 'The draft could not be deleted. Please try again.'], 500);
     }
-    announcement_management_response(['ok' => true, 'message' => 'Draft deleted.']);
+    announcement_management_response(['ok' => true, 'message' => 'Draft moved to Trash Bin.']);
 }
 
 announcement_management_response(['ok' => false, 'message' => 'Invalid announcement action.'], 422);

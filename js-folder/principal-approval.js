@@ -7,7 +7,6 @@
   var detailDialog = document.getElementById('principalDetails');
   var selectedRequest = null;
   var selectedAnnouncementReview = null;
-  var toastTimer = null;
   var activeFetches = 0;
 
   function beginFetch() {
@@ -38,12 +37,7 @@
   }
 
   function showPrincipalFeedback(message, type) {
-    var toast = document.getElementById(detailDialog.open ? 'principalModalToast' : 'principalToast');
-    toast.textContent = message;
-    toast.className = 'toast toast-' + type;
-    toast.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toast.hidden = true; }, 7000);
+    CeltechFeedback.notify({type:type, message:message, persistent:type === 'error'});
   }
 
   function escapeHtml(value) {
@@ -121,7 +115,16 @@
   async function decide(event) {
     var button = event.currentTarget;
     var decision = button.dataset.principalDecision;
-    if (!selectedRequest || !window.confirm('Are you sure you want to ' + decision + ' this request?')) return;
+    if (!selectedRequest) return;
+    var confirmed = await CeltechFeedback.confirm({
+      title:decision === 'approved' ? 'Approve this request?' : 'Deny this request?',
+      message:decision === 'approved'
+        ? 'Approve this request and return the decision to the OSA Admin?'
+        : 'Deny this request and return the decision to the OSA Admin?',
+      confirmText:decision === 'approved' ? 'Approve' : 'Deny',
+      variant:decision === 'denied' ? 'danger' : 'info'
+    });
+    if (!confirmed) return;
     var buttons = Array.from(document.querySelectorAll('[data-principal-decision]'));
     buttons.forEach(function (item) { item.disabled = true; });
     setButtonLoading(button, decision === 'approved' ? 'Approving...' : 'Denying...');
@@ -131,12 +134,17 @@
     data.set('request_id', selectedRequest.id);
     data.set('decision', decision);
     var decisionSaved = false;
+    var loadingNotice = CeltechFeedback.loading(
+      decision === 'approved' ? 'Approving request...' : 'Denying request...',
+      'principal-request-decision'
+    );
     try {
       await requestJson('../php-connections/request-management.php', {method:'POST', body:data});
       decisionSaved = true;
     } catch (error) {
       showPrincipalFeedback(error.message, 'error');
     } finally {
+      loadingNotice.dismiss();
       buttons.forEach(function (item) { item.disabled = false; });
       clearButtonLoading(button);
     }
@@ -245,6 +253,15 @@
       showPrincipalFeedback('Principal Review Notes are required when requesting changes.', 'warning');
       return;
     }
+    var decisionConfirmed = await CeltechFeedback.confirm({
+      title:decision === 'approved' ? 'Approve this announcement?' : 'Request changes to this announcement?',
+      message:decision === 'approved'
+        ? 'Approve this announcement version? The OSA Admin may publish it after approval.'
+        : 'Send this announcement back to the OSA Admin with the Principal Review Notes provided?',
+      confirmText:decision === 'approved' ? 'Approve' : 'Request Changes',
+      variant:decision === 'approved' ? 'info' : 'warning'
+    });
+    if (!decisionConfirmed) return;
     var buttons = Array.from(document.querySelectorAll('#principalDetailActions button'));
     var submitButton = buttons.find(function (button) { return button.textContent.trim() === (decision === 'approved' ? 'Approve' : 'Request Changes'); });
     buttons.forEach(function (button) { button.disabled = true; });
@@ -256,12 +273,17 @@
     data.set('decision', decision);
     data.set('review_note', note.trim());
     var decisionSaved = false;
+    var loadingNotice = CeltechFeedback.loading(
+      decision === 'approved' ? 'Approving announcement...' : 'Submitting requested changes...',
+      'principal-announcement-decision'
+    );
     try {
       await requestJson('../php-connections/announcement-management.php', {method:'POST', body:data});
       decisionSaved = true;
     } catch (error) {
       showPrincipalFeedback(error.message, 'error');
     } finally {
+      loadingNotice.dismiss();
       buttons.forEach(function (button) { button.disabled = false; });
       if (submitButton) clearButtonLoading(submitButton);
     }

@@ -10,8 +10,8 @@
   var roleSelect = document.getElementById('loginRole');
   var emailInput = document.getElementById('loginEmail');
   var passwordInput = document.getElementById('loginPassword');
-  var message = document.getElementById('loginMessage');
   var passwordStorageKey = 'celtechRequestDemoPasswords';
+  var resetInProgress = false;
 
   function savedPasswords() {
     try { return JSON.parse(localStorage.getItem(passwordStorageKey) || '{}'); }
@@ -23,9 +23,11 @@
   }
 
   function showMessage(text, isError) {
-    message.textContent = text;
-    message.classList.toggle('is-error', Boolean(isError));
-    message.hidden = false;
+    CeltechFeedback.notify({
+      type:isError ? 'error' : 'success',
+      message:text,
+      persistent:Boolean(isError)
+    });
   }
 
   function updatePortalBranding() {
@@ -60,7 +62,8 @@
     window.location.href = account.role === 'Teacher' ? 'teacher-request.php' : 'officer-request.php';
   });
 
-  document.getElementById('forgotPassword').addEventListener('click', function () {
+  document.getElementById('forgotPassword').addEventListener('click', async function () {
+    if (resetInProgress) return;
     var email = emailInput.value.trim().toLowerCase();
     var role = roleSelect.value;
     var account = accounts.find(function (item) { return item.email === email && item.role === role; });
@@ -70,27 +73,56 @@
       return;
     }
 
-    var otp = String(Math.floor(100000 + Math.random() * 900000));
-    window.alert('Demo password reset code: ' + otp);
-    var enteredOtp = window.prompt('Enter the six-digit demo code.');
-    if (enteredOtp === null) return;
-    if (enteredOtp.trim() !== otp) {
-      showMessage('The demo code did not match. Request a new code to try again.', true);
-      return;
-    }
+    resetInProgress = true;
+    this.disabled = true;
+    var codeNotice = null;
+    try {
+      var otp = String(Math.floor(100000 + Math.random() * 900000));
+      codeNotice = CeltechFeedback.notify({
+        type:'info',
+        message:'Demo password reset code: ' + otp,
+        persistent:true,
+        dedupeKey:'demo-password-reset-code'
+      });
+      var enteredOtp = await CeltechFeedback.prompt({
+        title:'Verify demo reset code',
+        message:'Enter the six-digit code shown in the notification.',
+        label:'Six-digit code',
+        autocomplete:'one-time-code',
+        confirmText:'Verify code'
+      });
+      codeNotice.dismiss();
+      codeNotice = null;
+      if (enteredOtp === null) return;
+      if (enteredOtp.trim() !== otp) {
+        showMessage('The demo code did not match. Request a new code to try again.', true);
+        return;
+      }
 
-    var newPassword = window.prompt('Enter a new password (at least 6 characters).');
-    if (newPassword === null) return;
-    if (newPassword.length < 6 || newPassword.length > 200) {
-      showMessage('Use a password between 6 and 200 characters.', true);
-      return;
-    }
+      var newPassword = await CeltechFeedback.prompt({
+        title:'Choose a new password',
+        message:'Enter a new demo password between 6 and 200 characters.',
+        label:'New password',
+        inputType:'password',
+        autocomplete:'new-password',
+        confirmText:'Update password'
+      });
+      if (newPassword === null) return;
+      if (newPassword.length < 6 || newPassword.length > 200) {
+        showMessage('Use a password between 6 and 200 characters.', true);
+        return;
+      }
 
-    var passwords = savedPasswords();
-    passwords[account.email] = newPassword;
-    localStorage.setItem(passwordStorageKey, JSON.stringify(passwords));
-    passwordInput.value = '';
-    showMessage('Your demo password was changed in this browser.', false);
+      var passwords = savedPasswords();
+      passwords[account.email] = newPassword;
+      localStorage.setItem(passwordStorageKey, JSON.stringify(passwords));
+      passwordInput.value = '';
+      showMessage('Your demo password was changed in this browser.', false);
+    } finally {
+      if (codeNotice) codeNotice.dismiss();
+      this.disabled = false;
+      resetInProgress = false;
+    }
   });
 
   updatePortalBranding();

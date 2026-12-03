@@ -35,11 +35,11 @@
         <button class="password-toggle" type="button" id="togglePassword" aria-label="Show password">Show</button>
       </div>
     </div>
-    <p class="form-message" id="loginMessage" role="status" aria-live="polite" hidden></p>
     <button class="btn green login-submit" type="submit">Log in</button>
   </form>
   <p class="login-footnote">Demonstration account access</p>
 </main>
+<script src="../js-folder/celtech-feedback.js" defer></script>
 <script src="../js-folder/teacher-officer-login.js" defer></script>
 </body>
 </html>

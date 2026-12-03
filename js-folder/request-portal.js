@@ -18,7 +18,6 @@
   var detailField = document.getElementById('audienceDetailField');
   var detailInput = document.getElementById('audienceDetails');
   var detailLabel = document.getElementById('audienceDetailLabel');
-  var statusMessage = document.getElementById('requestStatus');
   var requestList = document.getElementById('myRequests');
   var detailDialog = document.getElementById('requestDetails');
   var busy = false;
@@ -62,9 +61,11 @@
   }
 
   function showMessage(text, isError) {
-    statusMessage.textContent = text;
-    statusMessage.classList.toggle('is-error', Boolean(isError));
-    statusMessage.hidden = false;
+    CeltechFeedback.notify({
+      type:isError ? 'error' : 'success',
+      message:text,
+      persistent:Boolean(isError)
+    });
   }
 
   async function requestJson(url, options) {
@@ -149,13 +150,13 @@
     var submit = document.getElementById('submitRequest');
     submit.disabled = true;
     submit.textContent = 'Submitting...';
-    statusMessage.hidden = true;
-    var data = new FormData(form);
-    data.set('action', 'create');
-    data.set('requester_email', session.email);
-    data.set('requester_role', session.role);
-    data.set('idempotency_key', submissionKey);
+    var loadingNotice = CeltechFeedback.loading('Submitting your request...', 'teacher-officer-request-submit');
     try {
+      var data = new FormData(form);
+      data.set('action', 'create');
+      data.set('requester_email', session.email);
+      data.set('requester_role', session.role);
+      data.set('idempotency_key', submissionKey);
       var result = await requestJson('../php-connections/request-management.php', {method:'POST', body:data});
       showMessage(result.duplicate ? 'This request was already received. Its saved status is shown below.' : 'Request submitted successfully. Current status: Pending.', false);
       form.reset();
@@ -166,6 +167,7 @@
     } catch (error) {
       showMessage(error.message || 'The request could not be submitted. Please try again.', true);
     } finally {
+      loadingNotice.dismiss();
       busy = false;
       submit.disabled = false;
       submit.textContent = 'Submit Request';

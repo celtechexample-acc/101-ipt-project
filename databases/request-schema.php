@@ -35,6 +35,14 @@ function ensure_request_schema(PDO $db): void
             )
         )
     ");
+    $requestColumns = $db->query('PRAGMA table_info(requests)')->fetchAll(PDO::FETCH_COLUMN, 1);
+    if (!in_array('deleted_at', $requestColumns, true)) {
+        $db->exec('ALTER TABLE requests ADD COLUMN deleted_at TEXT');
+    }
+    if (!in_array('deleted_by', $requestColumns, true)) {
+        $db->exec('ALTER TABLE requests ADD COLUMN deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL');
+    }
     $db->exec('CREATE INDEX IF NOT EXISTS requests_status_submitted ON requests(status, submitted_at DESC, id DESC)');
     $db->exec('CREATE INDEX IF NOT EXISTS requests_requester_submitted ON requests(requester_email, submitted_at DESC, id DESC)');
+    $db->exec('CREATE INDEX IF NOT EXISTS requests_deleted ON requests(deleted_at, requester_role, submitted_at DESC)');
 }

@@ -52,8 +52,8 @@ $csrfToken = htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8');
   <div class="request-detail-head"><div><h2 id="principalDetailTitle"></h2><span class="status-badge" id="principalDetailStatus"></span></div><button class="request-detail-close" type="button" data-close-principal aria-label="Close details">×</button></div>
   <dl class="request-detail-grid" id="principalDetailFields"></dl><div class="request-message" id="principalDetailMessage"></div>
   <div class="request-detail-actions" id="principalDetailActions"><button class="btn ghost" type="button" data-close-principal>Close</button></div>
-</article><div class="toast" id="principalModalToast" role="alert" aria-live="assertive" hidden></div></dialog>
-<div class="toast" id="principalToast" role="status" aria-live="polite" hidden></div>
+</article></dialog>
+<script src="../js-folder/celtech-feedback.js" defer></script>
 <script src="../js-folder/principal-approval.js" defer></script>
 </body>
 </html>
