@@ -233,6 +233,10 @@ if ($action === 'request_principal_review') {
     $date = is_string($_POST['date'] ?? null) ? $_POST['date'] : '';
     $audienceJson = is_string($_POST['audience'] ?? null) ? $_POST['audience'] : '';
     $id = trim(is_string($_POST['announcement_id'] ?? null) ? $_POST['announcement_id'] : '');
+    $submissionId = trim(is_string($_POST['publish_request_id'] ?? null) ? $_POST['publish_request_id'] : '');
+    if ($id === '' && preg_match('/^[a-f0-9]{32}$/', $submissionId)) {
+        $id = $submissionId;
+    }
 
     if ($title === '' || strlen($title) > 200 || preg_match('/[\r\n\x00]/', $title)
         || $details === '' || strlen($details) > 50000
@@ -255,14 +259,16 @@ if ($action === 'request_principal_review') {
         && (!is_array($audience['student_ids'] ?? null) || $audience['student_ids'] === [])) {
         announcement_management_response(['ok' => false, 'message' => 'Select eligible students before requesting review.'], 422);
     }
-    if ($id !== '' && !preg_match('/^[a-f0-9]{32}$/', $id)) {
+    if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
         announcement_management_response(['ok' => false, 'message' => 'The announcement identifier is invalid.'], 422);
     }
 
     try {
         begin_sqlite_immediate($db);
-        if ($id === '') {
-            $id = bin2hex(random_bytes(16));
+        $owner = $db->prepare('SELECT created_by FROM announcements WHERE id = :id');
+        $owner->execute([':id' => $id]);
+        $existingOwner = $owner->fetchColumn();
+        if ($existingOwner === false) {
             $stmt = $db->prepare("
                 INSERT INTO announcements
                     (id, title, details, audience_json, publish_date, status, created_by)
@@ -273,6 +279,9 @@ if ($action === 'request_principal_review') {
                 ':audience_json' => json_encode($audience, JSON_THROW_ON_ERROR),
                 ':date' => $date, ':created_by' => $adminId,
             ]);
+        } elseif ((int) $existingOwner !== $adminId) {
+            $db->rollBack();
+            announcement_management_response(['ok' => false, 'message' => 'This announcement could not be submitted for review.'], 409);
         } else {
             $stmt = $db->prepare("
                 UPDATE announcements
@@ -285,21 +294,18 @@ if ($action === 'request_principal_review') {
                 ':audience_json' => json_encode($audience, JSON_THROW_ON_ERROR),
                 ':date' => $date, ':id' => $id, ':created_by' => $adminId,
             ]);
-            if ($stmt->rowCount() !== 1) {
-                $db->rollBack();
-                announcement_management_response(['ok' => false, 'message' => 'This announcement could not be submitted for review.'], 409);
-            }
         }
 
         $normalizedAudienceJson = json_encode($audience, JSON_THROW_ON_ERROR);
         $versionHash = announcement_review_version_hash($title, $details, $date, $audience);
         $existing = $db->prepare("
-            SELECT id FROM announcement_approval_requests
+            SELECT id, status FROM announcement_approval_requests
             WHERE announcement_id = :id AND version_hash = :hash
             LIMIT 1
         ");
         $existing->execute([':id' => $id, ':hash' => $versionHash]);
-        if ($existing->fetch() === false) {
+        $existingReview = $existing->fetch();
+        if ($existingReview === false) {
             $insert = $db->prepare("
                 INSERT INTO announcement_approval_requests
                     (announcement_id, submitted_by, version_hash, status)
@@ -308,14 +314,12 @@ if ($action === 'request_principal_review') {
             $insert->execute([
                 ':id' => $id, ':submitted_by' => $adminId, ':hash' => $versionHash,
             ]);
-        } else {
-            $reset = $db->prepare("
-                UPDATE announcement_approval_requests
-                SET status = 'pending', review_note = '', reviewed_by = NULL, reviewed_at = NULL,
-                    submitted_at = CURRENT_TIMESTAMP
-                WHERE announcement_id = :id AND version_hash = :hash
-            ");
-            $reset->execute([':id' => $id, ':hash' => $versionHash]);
+        } elseif ($existingReview['status'] !== 'pending') {
+            $db->rollBack();
+            announcement_management_response([
+                'ok' => false,
+                'message' => 'This announcement version has already been reviewed. Make a change before requesting another review.',
+            ], 409);
         }
         $db->commit();
         announcement_management_response([

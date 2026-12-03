@@ -228,6 +228,15 @@
   </form>
   <div class="toast" id="announcementModalToast" role="alert" aria-live="assertive" hidden></div>
 </dialog>
+<dialog id="reviewSubmittedDialog" class="review-submitted-dialog" aria-labelledby="reviewSubmittedTitle">
+  <div class="dlg-h">
+    <div><h2 id="reviewSubmittedTitle">Successfully Submitted</h2><p>Awaiting Principal Approval</p></div>
+    <button class="x" type="button" id="closeReviewSubmitted" aria-label="Close">&times;</button>
+  </div>
+  <div class="dlg-b">
+    <p>Your announcement is now in the Principal Review workflow. You can close this message to clear the compose form; the submitted announcement remains saved.</p>
+  </div>
+</dialog>
 <div class="sending-overlay" id="sendingOverlay" role="dialog" aria-modal="true" aria-labelledby="sendingTitle" aria-describedby="sendingMessage" hidden>
   <div class="sending-modal">
     <div class="sending-spinner" aria-hidden="true"></div>
@@ -462,6 +471,14 @@
     return item.review_status === 'approved';
   }
 
+  function isPendingAnnouncement(item) {
+    return item.review_status === 'pending';
+  }
+
+  function isDraftAnnouncement(item) {
+    return item.status === 'draft' && !isApprovedAnnouncement(item) && !isPendingAnnouncement(item);
+  }
+
   function isAwaitingPublication(item) {
     return item.status === 'draft' && isApprovedAnnouncement(item);
   }
@@ -476,7 +493,7 @@
 
   function matchesAnnouncementFilter(item) {
     return announcementStatusFilter === 'all'
-      || (announcementStatusFilter === 'draft' && item.status === 'draft' && !isApprovedAnnouncement(item))
+      || (announcementStatusFilter === 'draft' && isDraftAnnouncement(item))
       || (announcementStatusFilter === 'pending_review' && item.review_status === 'pending')
       || (announcementStatusFilter === 'approved' && isApprovedAnnouncement(item))
       || (announcementStatusFilter === 'changes_requested' && item.review_status === 'changes_requested')
@@ -486,8 +503,10 @@
   }
 
   function renderAnnouncementLists() {
-    var drafts = announcements.filter(function (item) { return item.status === 'draft' && !isApprovedAnnouncement(item); });
-    var history = announcements.filter(function (item) { return item.status !== 'draft' || isApprovedAnnouncement(item); });
+    var drafts = announcements.filter(isDraftAnnouncement);
+    var history = announcements.filter(function (item) {
+      return item.status !== 'draft' || isApprovedAnnouncement(item) || isPendingAnnouncement(item);
+    });
     var filteredHistory = announcements.filter(matchesAnnouncementFilter);
     $('#draftCount').textContent = String(drafts.length);
     $('#announcementCount').textContent = String(history.length);
@@ -521,7 +540,7 @@
       addCell(dashboardRow, item.failed_count);
       addCell(dashboardRow, recipientCount);
       var dashboardActions = addCell(dashboardRow, '');
-      if (item.status === 'draft' && !isApprovedAnnouncement(item)) {
+      if (isDraftAnnouncement(item)) {
         addActionMenu(dashboardActions, [
           {label:'Edit draft', action:'edit'},
           {label:'Delete draft', action:'delete'}
@@ -530,7 +549,7 @@
         addActionMenu(dashboardActions, [
           {label:'Open approved announcement', action:'edit'},
         ], item.id);
-      } else {
+      } else if (!isPendingAnnouncement(item)) {
         addActionMenu(dashboardActions, [
           {label:'Delivery details', action:'details'}
         ], item.id);
@@ -550,7 +569,7 @@
         approvedBody.appendChild(approvedRow);
       }
 
-      if (item.status === 'draft' && !isApprovedAnnouncement(item)) {
+      if (isDraftAnnouncement(item)) {
         var draftRow = document.createElement('tr');
         addCell(draftRow, item.title);
         addCell(draftRow, audience);
@@ -577,7 +596,7 @@
           ], item.id);
           historyBody.appendChild(draftHistoryRow);
         }
-      } else {
+      } else if (item.status !== 'draft' || isApprovedAnnouncement(item) || isPendingAnnouncement(item)) {
         if (!matchesAnnouncementFilter(item)) return;
         var historyRow = document.createElement('tr');
         addCell(historyRow, item.title);
@@ -588,9 +607,11 @@
         addCell(historyRow, item.failed_count);
         addCell(historyRow, recipientCount);
         var historyActions = addCell(historyRow, '');
-        addActionMenu(historyActions, [
-          {label:'Delivery details', action:'details'}
-        ], item.id);
+        if (!isPendingAnnouncement(item)) {
+          addActionMenu(historyActions, [
+            {label:'Delivery details', action:'details'}
+          ], item.id);
+        }
         historyBody.appendChild(historyRow);
       }
     });
@@ -759,7 +780,7 @@
     }
   }
 
-  function openNewAnnouncement() {
+  function resetAnnouncementForm() {
     announcementForm.reset();
     approvedBaseline = null;
     principalReviewRequired = false;
@@ -773,6 +794,13 @@
     $('#announcementStatus').textContent = '';
     $('#publicationMode').value = 'direct';
     window.announcementAudience.reset();
+    $('#audienceWizard').hidden = true;
+    $('#openAudience').hidden = false;
+    $('#openAudience').textContent = 'Choose audience';
+  }
+
+  function openNewAnnouncement() {
+    resetAnnouncementForm();
     setNav(false);
     dlg.showModal();
   }
@@ -789,6 +817,15 @@
   dlg.addEventListener('cancel', function (event) {
     if (announcementForm.dataset.busy) event.preventDefault();
   });
+  var reviewSubmittedDialog = $('#reviewSubmittedDialog');
+  $('#closeReviewSubmitted').addEventListener('click', function () {
+    reviewSubmittedDialog.close();
+    if (announcementForm.dataset.reviewSubmitted !== '1') return;
+    delete announcementForm.dataset.reviewSubmitted;
+    dlg.close();
+    resetAnnouncementForm();
+  });
+  reviewSubmittedDialog.addEventListener('cancel', function (event) { event.preventDefault(); });
 
   document.addEventListener('click', async function (event) {
     var button = event.target.closest('[data-announcement-action]');
@@ -1639,6 +1676,9 @@
       var refreshAfterSubmit = false;
       var deliveryDetailsId = null;
       try {
+        if (isReview && !$('#announcementId').value) {
+          $('#announcementId').value = newPublishRequestId();
+        }
         var data = new FormData(this);
         data.set('action', isPublish ? 'publish' : (isReview ? 'request_principal_review' : 'save_draft'));
         var result;
@@ -1668,12 +1708,13 @@
           dlg.close();
           showDashboardToast(announcementStatus.textContent, 'success');
         } else if (isReview) {
+          this.dataset.reviewSubmitted = '1';
           $('#publicationMode').value = 'approved_review';
           approvedBaseline = null;
           principalReviewRequired = true;
           announcementStatus.textContent = 'Successfully Submitted – Awaiting Principal Approval. No emails have been sent.';
           announcementStatus.hidden = false;
-          showDashboardToast('Successfully Submitted – Awaiting Principal Approval.', 'success');
+          $('#reviewSubmittedDialog').showModal();
         } else {
           announcementStatus.textContent = 'Draft saved. It will remain available in Drafts until you delete or publish it.';
           showDashboardToast(announcementStatus.textContent, 'success');

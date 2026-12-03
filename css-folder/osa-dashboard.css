@@ -168,6 +168,9 @@
   #create .dlg-h, #create .dlg-f { flex:none; }
   #create .dlg-b { min-height:0; }
   #create .audience-box { margin:0 0 16px; }
+  #reviewSubmittedDialog { width:min(520px,calc(100vw - 32px)); }
+  #reviewSubmittedDialog .dlg-h { align-items:center; }
+  #reviewSubmittedDialog .dlg-b p { color:var(--muted); line-height:1.55; }
   #create .date-label-row { display:flex; align-items:center; justify-content:space-between; margin-bottom:7px; }
   #create .date-label-row label { display:block; font-size:14px; font-weight:600; }
   #create .date-label-row .text-button { font-size:12px; }
